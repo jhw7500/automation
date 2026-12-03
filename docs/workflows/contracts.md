@@ -422,6 +422,14 @@ in-place consumer exception.
 
 ## Repository config behavior
 
+Starting with `v1.90`, shared workflow gates use `check-workflow-enabled` from the
+same automation commit as the reusable workflow. In `.github/workflow-config.yml`,
+`workflows.<name>.enabled: false` disables the workflow and `true` enables it. A
+missing config file, workflow entry, or `enabled` value defaults to enabled. A caller's
+`force_run` input can override this gate. On runners without `yq`, the gate reads the
+matching two-space workflow block, including fields separated by comments, and
+returns `{}` as its `config` output.
+
 The shared review default remains:
 
 ```yaml
@@ -1921,9 +1929,10 @@ Finalization runs after canonical publication under `always() && !cancelled()` a
 records the actual model route, effort, call unit/count, elapsed seconds, outcome,
 stop reason, and at most eight active `RVW-<12hex>` IDs. Claude records its
 configured/default model with `final-review/default`; Gemini records every attempted
-primary/fallback model and its configured thinking level; OpenCode records
-`zai-coding-plan/glm-4.7` with `final-review/default`. Provider failure never falls
-back to a different reviewer.
+primary/fallback model and its configured thinking level. Starting with v1.90,
+OpenCode records `zai-coding-plan/glm-5.3` with `final-review/default`. The automatic
+review and interactive command workflows both use this model. Provider failure
+never falls back to a different reviewer.
 
 Every claim/refusal and finalization writes a deterministic checkpoint. Artifact names
 are `claude-review-budget-{claim|final}-${run_id}-${run_attempt}`,

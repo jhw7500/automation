@@ -3,6 +3,9 @@
 # although the hosted runner does; keep the narrowly scoped compatibility
 # exception and continue linting every other action reference.
 paths:
+  .github/workflows/*.yml:
+    ignore:
+      - 'specifying action "\$/\.github/actions/check-workflow-enabled" in invalid format because ref is missing'
   .github/workflows/claude.yml:
     ignore:
       - 'specifying action "\$/\.github/actions/claude-rollout-fallback" in invalid format because ref is missing'

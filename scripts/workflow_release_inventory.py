@@ -46,6 +46,11 @@ SETUP_GEMINI_AUTH_ROOT = ReleaseRoot(
     "file",
     "100644",
 )
+CHECK_WORKFLOW_ENABLED_ROOT = ReleaseRoot(
+    PurePosixPath(".github/actions/check-workflow-enabled/action.yml"),
+    "file",
+    "100644",
+)
 CANONICAL_WORKFLOW_ROOT = ReleaseRoot(
     PurePosixPath("examples/baseline-workflows/.github"), "tree"
 )
@@ -149,6 +154,7 @@ RELEASE_ROOTS = (
     + REVIEW_POLICY_ROOTS
     + OPENCODE_RECOVERY_ROOTS
     + CLAUDE_ROLLOUT_FALLBACK_ROOTS
+    + (CHECK_WORKFLOW_ENABLED_ROOT,)
 )
 RELEASE_PATHS = tuple(root.path.as_posix() for root in RELEASE_ROOTS)
 EXACT_RELEASE_ROOTS = tuple(root for root in RELEASE_ROOTS if root.kind == "file")
@@ -191,6 +197,8 @@ REVIEW_OUTCOME_ANNOTATION_RELEASE = (1, 86)
 COMMIT_AUDIT_RELEASE = (1, 87)
 REVIEW_DIAGNOSTICS_RELEASE = (1, 88)
 COMMIT_AUDIT_SUMMARY_RELEASE = (1, 89)
+CHECK_WORKFLOW_ENABLED_RELEASE = (1, 90)
+OPENCODE_GLM_53_RELEASE = (1, 90)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -403,6 +411,18 @@ def release_supports_commit_audit_summary(ref: str) -> bool:
     return _release_version(ref) >= COMMIT_AUDIT_SUMMARY_RELEASE
 
 
+def release_supports_check_workflow_enabled(ref: str) -> bool:
+    """Return whether workflow gates use the action from the same release tree."""
+
+    return _release_version(ref) >= CHECK_WORKFLOW_ENABLED_RELEASE
+
+
+def release_supports_opencode_glm_53(ref: str) -> bool:
+    """Return whether the release uses GLM-5.3 for OpenCode."""
+
+    return _release_version(ref) >= OPENCODE_GLM_53_RELEASE
+
+
 def _with_claude_rollout_fallback_roots(
     ref: str, roots: tuple[ReleaseRoot, ...],
 ) -> tuple[ReleaseRoot, ...]:
@@ -424,7 +444,10 @@ def release_roots_for(ref: str) -> tuple[ReleaseRoot, ...]:
         roots += REVIEW_POLICY_ROOTS
     if release_supports_opencode_recovery(ref):
         roots += OPENCODE_RECOVERY_ROOTS
-    return _with_claude_rollout_fallback_roots(ref, roots)
+    roots = _with_claude_rollout_fallback_roots(ref, roots)
+    if release_supports_check_workflow_enabled(ref):
+        roots += (CHECK_WORKFLOW_ENABLED_ROOT,)
+    return roots
 
 
 def release_paths_for(ref: str) -> tuple[str, ...]:

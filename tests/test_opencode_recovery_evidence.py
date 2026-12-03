@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from opencode_recovery_fixtures import original_bundle
+from release_fixture_helpers import V189_RELEASE_COMMIT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / ".github/actions/recover-opencode-review/evidence.py"
@@ -27,10 +28,25 @@ def evidence_module(path=MODULE):
     return module
 
 
-def test_current_workflow_replays_the_same_original_success(tmp_path):
+@pytest.mark.parametrize(
+    ("workflow_commit", "model"),
+    [
+        (None, "zai-coding-plan/glm-5.3"),
+        (V189_RELEASE_COMMIT, "zai-coding-plan/glm-4.7"),
+    ],
+    ids=("current", "published-v1.89"),
+)
+def test_current_recovery_replays_current_and_previous_workflows(tmp_path, workflow_commit, model):
+    from scripts.verify_workflow_release import VerifiedCommitTree
+
     module = evidence_module()
-    bundle = original_bundle(tmp_path, ledger_schema=2)
-    bundle["workflow_source"] = (ROOT / ".github/workflows/opencode-auto-review.yml").read_text()
+    bundle = original_bundle(tmp_path, ledger_schema=2, model=model)
+    workflow_path = ".github/workflows/opencode-auto-review.yml"
+    bundle["workflow_source"] = (
+        VerifiedCommitTree.open(ROOT, workflow_commit).read_text(workflow_path)
+        if workflow_commit
+        else (ROOT / workflow_path).read_text()
+    )
     result = module.validate_evidence(module.RecoveryTarget(**bundle["target"]), bundle, bundle["workspace"])
     assert result.request.call_count == 1
     assert result.request.elapsed_seconds == 45

@@ -27,6 +27,67 @@ PRE_V178_FILES = (
 )
 
 
+V189_RELEASE_COMMIT = "ac73b3308e29ef80d9cb01a92da376732978ba6c"
+
+
+def restore_pre_v190_release(repo: Path) -> None:
+    """Restore the v1.89 gate references, OpenCode model, and recovery helpers."""
+    from scripts.verify_workflow_release import (
+        CHECK_WORKFLOW_ENABLED_ACTION,
+        CHECK_WORKFLOW_ENABLED_WORKFLOWS,
+        OPENCODE_MODEL,
+        V189_CHECK_WORKFLOW_ENABLED_ACTION,
+        V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION,
+        V189_OPENCODE_MODEL,
+        V189_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+    from scripts.workflow_release_inventory import CHECK_WORKFLOW_ENABLED_ROOT
+
+    current = f"uses: {CHECK_WORKFLOW_ENABLED_ACTION}\n".encode()
+    for workflow in CHECK_WORKFLOW_ENABLED_WORKFLOWS:
+        path = repo / ".github/workflows" / f"{workflow}.yml"
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        previous = (
+            V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION
+            if workflow in {"claude", "claude-code-review"}
+            else V189_CHECK_WORKFLOW_ENABLED_ACTION
+        )
+        restored = payload.replace(current, f"uses: {previous}\n".encode())
+        if workflow in {"opencode", "opencode-auto-review"}:
+            restored = restored.replace(OPENCODE_MODEL.encode(), V189_OPENCODE_MODEL.encode())
+        if restored != payload:
+            path.write_bytes(restored)
+    (repo / CHECK_WORKFLOW_ENABLED_ROOT.path).unlink(missing_ok=True)
+
+    root = Path(__file__).resolve().parents[1]
+    tree = None
+    for name in ("evidence.py", "replay.js"):
+        relative = f".github/actions/recover-opencode-review/{name}"
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V189_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V189_RELEASE_SHA256[relative]
+        path.write_bytes(original)
+
+
+def _matches_v189_or_current_release_bytes(
+    root: Path, relative: str, payload: bytes,
+) -> bool:
+    from scripts.verify_workflow_release import V189_RELEASE_SHA256
+
+    return (
+        payload == (root / relative).read_bytes()
+        or hashlib.sha256(payload).hexdigest()
+        == V189_RELEASE_SHA256.get(relative)
+    )
+
+
 V1782_CARRYOVER_NONE_BOUNDARY_COMMIT = "74afc0057c4732993ecd76601590b8856e2a3bb3"
 CANONICALIZE_REVIEW_HELPER = ".github/actions/canonicalize-review/canonicalize_review.py"
 
@@ -89,7 +150,7 @@ def restore_pre_v178_claude_rollout_fallback(repo: Path) -> None:
         if not path.is_file():
             continue
         current = path.read_bytes()
-        eligible = current == (root / relative).read_bytes()
+        eligible = _matches_v189_or_current_release_bytes(root, relative, current)
         if relative in V188_REVIEW_DIAGNOSTIC_PATHS and not eligible:
             eligible = hashlib.sha256(current).hexdigest() == v187_hashes[relative]
         if relative == "scripts/workflow-catalog.json" and not eligible:
@@ -181,6 +242,7 @@ PRE_V186_FILES = (
 def restore_pre_v189_commit_audit_summary(repo: Path) -> None:
     """Restore the published v1.88 audit workflow over an exact current copy."""
 
+    restore_pre_v190_release(repo)
     path = repo / V189_COMMIT_AUDIT_SUMMARY_PATH
     root = Path(__file__).resolve().parents[1]
     if (
@@ -209,7 +271,9 @@ def restore_pre_v188_review_diagnostics(repo: Path) -> None:
     tree = None
     for relative in V188_REVIEW_DIAGNOSTIC_PATHS:
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file() or not _matches_v189_or_current_release_bytes(
+            root, relative, path.read_bytes()
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V187_REVIEW_DIAGNOSTICS_BOUNDARY_COMMIT)
@@ -280,7 +344,7 @@ def restore_pre_v186_review_outcome_annotation(repo: Path) -> None:
         if not path.is_file():
             continue
         current = path.read_bytes()
-        eligible = current == (root / relative).read_bytes()
+        eligible = _matches_v189_or_current_release_bytes(root, relative, current)
         if relative in V188_REVIEW_DIAGNOSTIC_PATHS and not eligible:
             eligible = hashlib.sha256(current).hexdigest() == v187_hashes[relative]
         if eligible:

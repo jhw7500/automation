@@ -84,9 +84,10 @@ def read_artifact(metadata: dict, payload: bytes, expected_name: str, run_id: in
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as exc:
         raise RecoveryError("artifact_zip_invalid") from exc
 
-# Only the reviewed v1.74 through v1.88 canonicalizers are executable in recovery.
-# Future formats must add a reviewed replay contract; unknown source fails closed.
+# Each digest identifies a reviewed canonicalizer that recovery can replay.
+# Recovery refuses an unknown source until its replay contract is reviewed.
 APPROVED_REPLAY_SHA256 = frozenset({
+    "c7e42426be60f4386c48bbb11ed06ea45ee8d18f8349dec70eba03092cbbcee1",
     "392337a3807f9db7fb3166c8acf521f9b4179d4ba1d801b44cf84d1ed81f957d",
     "b8804d0c387e4f7e554443a1d0edd5862d9c4b1c1435de4140c621c241a25df5",
     "3915f9bc32985745996d2246017cff9122460d25a071ca72568ac73c75339371",
@@ -95,6 +96,7 @@ APPROVED_REPLAY_SHA256 = frozenset({
     "d7dc09163605415f95669565a6ff170912f1c0def83f5fe430fc7bd9cec7c7ee",
 })
 APPROVED_WORKFLOW_SHA256 = frozenset({
+    "e33c0340d1a209ae26df17c456b8c2dc87e6c97a2253ccc1e72de378b075525f",
     "82eda62bc21e042db1f8eeb2dde6bf7f1a1b539e6f50771739b621dabc99ae82",
     "f81db9665847aea815c8691caea7c6458011595cbed28c13809f051c381b5e91",
     "9cc171e9c11de4c6719d73922fed0373c5db0281feae7488c55c7447025bf0ab",

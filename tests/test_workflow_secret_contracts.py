@@ -114,7 +114,7 @@ class WorkflowSecretContractsTest(unittest.TestCase):
         )
         self.assertNotIn("opencode github run", run_step["run"])
         self.assertIn(
-            "opencode run --model zai-coding-plan/glm-4.7 --format json",
+            "opencode run --model zai-coding-plan/glm-5.3 --format json",
             run_step["run"],
         )
         for token in ("USE_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):

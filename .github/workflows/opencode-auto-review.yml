@@ -56,7 +56,7 @@ jobs:
 
       - name: Check workflow config
         id: check
-        uses: jhw7500/automation/.github/actions/check-workflow-enabled@v1.1
+        uses: $/.github/actions/check-workflow-enabled
         with:
           workflow-name: opencode-auto-review
           force-run: ${{ inputs.force_run && 'true' || 'false' }}
@@ -603,7 +603,7 @@ jobs:
           force-review: ${{ inputs.force_review && 'true' || 'false' }}
           input-files-json: ${{ format('["{0}/review-full.diff","{0}/review-scope.json"]', github.workspace) }}
           authenticated-review-json: ${{ steps.ctx.outputs.authenticated_review_json }}
-          model-route-json: '["zai-coding-plan/glm-4.7"]'
+          model-route-json: '["zai-coding-plan/glm-5.3"]'
           effort: final-review/default
           checkpoint-file: ${{ runner.temp }}/opencode-review-budget-claim.json
           max-rounds: ${{ vars.REVIEW_MAX_ROUNDS }}
@@ -825,7 +825,7 @@ jobs:
           printf '0\n' > "$metrics/call-count"
           date +%s > "$metrics/started-at"
           printf '0\n' > "$metrics/elapsed-seconds"
-          printf '["zai-coding-plan/glm-4.7"]\n' > "$metrics/model-route.json"
+          printf '["zai-coding-plan/glm-5.3"]\n' > "$metrics/model-route.json"
           chmod 0600 "$metrics"/*
 
       - name: Download sealed review handoff
@@ -899,7 +899,7 @@ jobs:
               or claim.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])
               or claim.get("head_sha") != handoff["attempt_head"]
               or claim.get("full_diff_sha256") != handoff["full_diff_sha256"]
-              or claim.get("model_route") != ["zai-coding-plan/glm-4.7"]
+              or claim.get("model_route") != ["zai-coding-plan/glm-5.3"]
               or claim.get("effort") != "final-review/default"
               or claim.get("call_count") != 0
               or claim.get("elapsed_seconds") != 0
@@ -1144,7 +1144,7 @@ jobs:
               ZHIPU_API_KEY="$ZHIPU_API_KEY" OPENCODE_PURE="$OPENCODE_PURE" \
               OPENCODE_DISABLE_PROJECT_CONFIG="$OPENCODE_DISABLE_PROJECT_CONFIG" \
               OPENCODE_CONFIG_CONTENT="$OPENCODE_CONFIG_CONTENT" \
-              opencode run --model zai-coding-plan/glm-4.7 --format json "$@" \
+              opencode run --model zai-coding-plan/glm-5.3 --format json "$@" \
               < "$prompt_path" > "$output_path"
           }
 
@@ -3241,7 +3241,7 @@ jobs:
               model_route = json.loads(route_path.read_text(encoding="ascii"))
           except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
               raise SystemExit("invalid model route") from error
-          if model_route != ["zai-coding-plan/glm-4.7"]:
+          if model_route != ["zai-coding-plan/glm-5.3"]:
               raise SystemExit("invalid model route")
           if call_count > 2:
               raise SystemExit("OpenCode call counter exceeded hard cap")
@@ -4012,7 +4012,7 @@ jobs:
                   || exactClaims[0].stop_reason !== 'claimed'
                   || exactClaims[0].call_count !== 0 || exactClaims[0].elapsed_seconds !== 0
                   || JSON.stringify(exactClaims[0].model_route)
-                    !== JSON.stringify(['zai-coding-plan/glm-4.7'])
+                    !== JSON.stringify(['zai-coding-plan/glm-5.3'])
                   || exactClaims[0].effort !== 'final-review/default') {
                   throw new Error('sealed allowed claim identity mismatch');
                 }
@@ -4122,7 +4122,7 @@ jobs:
                   || candidateEnvelope.call_count > 2
                   || !nonnegativeInteger(candidateEnvelope.elapsed_seconds)
                   || JSON.stringify(candidateEnvelope.model_route)
-                    !== JSON.stringify(['zai-coding-plan/glm-4.7'])
+                    !== JSON.stringify(['zai-coding-plan/glm-5.3'])
                   || !['success', 'failure'].includes(candidateEnvelope.outcome)
                   || !new Set(['none', 'model_job_failed', 'provider_failed',
                     'candidate_contract_failed', 'empty_output', 'call_budget_exhausted',
