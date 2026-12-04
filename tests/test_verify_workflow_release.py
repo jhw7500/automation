@@ -27,6 +27,7 @@ from scripts.workflow_release_inventory import RELEASE_PATHS
 from release_fixture_helpers import (
     HISTORICAL_REVIEW_WORKFLOWS,
     V145_REVIEW_FIXTURE_ROOT,
+    V189_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -264,7 +265,10 @@ def test_v178_immutable_candidate_remains_accepted():
 
 def test_hardened_claude_fallback_pinned_check_honors_reordered_disabled(tmp_path):
     workflow = yaml.load(
-        (ROOT / ".github/workflows/claude.yml").read_bytes(), Loader=yaml.BaseLoader,
+        release_verifier.VerifiedCommitTree.open(ROOT, V1781_COMMIT).read_file(
+            ".github/workflows/claude.yml"
+        ),
+        Loader=yaml.BaseLoader,
     )
     check_step = next(
         step for step in workflow["jobs"]["check-enabled"]["steps"]
@@ -988,8 +992,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def commit_audit_summary_release_repo(tmp_path):
-    repo = tmp_path / "commit-audit-summary-release"
+def v190_release_repo(tmp_path):
+    repo = tmp_path / "v190-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1005,6 +1009,13 @@ def commit_audit_summary_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.90 workflow candidate")
+
+
+@pytest.fixture
+def commit_audit_summary_release_repo(v190_release_repo):
+    repo, _ = v190_release_repo
+    release_fixture_helpers.restore_pre_v190_release(repo)
     return repo, commit(repo, "v1.89 commit audit summary candidate")
 
 
@@ -1023,6 +1034,65 @@ def test_v189_candidate_and_published_v188_bytes_are_mutually_exclusive(
     ) == historical
     with pytest.raises(ReleaseVerificationError):
         release_verifier.verify_commit_content(historical_repo, "v1.89", historical)
+
+
+def test_v190_owns_check_workflow_enabled_action():
+    old = set(release_inventory.release_paths_for("v1.89"))
+    new = set(release_inventory.release_paths_for("v1.90"))
+    assert new - old == {CHECK_WORKFLOW_ENABLED_ACTION_PATH}
+    assert old <= new
+
+
+def test_v190_candidate_and_published_v189_bytes_are_mutually_exclusive(
+    v190_release_repo,
+):
+    repo, candidate = v190_release_repo
+    assert release_verifier.verify_commit_content(repo, "v1.90", candidate) == candidate
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(repo, "v1.89", candidate)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.89", V189_RELEASE_COMMIT)
+        == V189_RELEASE_COMMIT
+    )
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(ROOT, "v1.90", V189_RELEASE_COMMIT)
+
+
+def test_v190_rejects_unsealed_check_workflow_enabled_action(v190_release_repo):
+    repo, _ = v190_release_repo
+    path = repo / CHECK_WORKFLOW_ENABLED_ACTION_PATH
+    path.write_bytes(path.read_bytes() + b"\n# unreviewed action bytes\n")
+    candidate = commit(repo, "unsealed check workflow enabled action")
+    with pytest.raises(ReleaseVerificationError, match="check-workflow-enabled action digest differs"):
+        release_verifier.verify_commit_content(repo, "v1.90", candidate)
+
+
+def test_v190_rejects_stale_check_workflow_enabled_caller(v190_release_repo):
+    repo, _ = v190_release_repo
+    replace(
+        repo / ".github/workflows/auto-rereview-request.yml",
+        "$/.github/actions/check-workflow-enabled",
+        "jhw7500/automation/.github/actions/check-workflow-enabled@v1.1",
+    )
+    candidate = commit(repo, "stale workflow enable action reference")
+    with pytest.raises(ReleaseVerificationError, match="does not use the release-owned check-workflow-enabled"):
+        release_verifier.verify_commit_content(repo, "v1.90", candidate)
+
+
+def test_v190_rejects_retired_opencode_command_model(v190_release_repo):
+    repo, _ = v190_release_repo
+    replace(
+        repo / ".github/workflows/opencode.yml",
+        "MODEL: zai-coding-plan/glm-5.3",
+        "MODEL: zai-coding-plan/glm-4.7",
+    )
+    candidate = commit(repo, "retired OpenCode command model")
+    with pytest.raises(
+        ReleaseVerificationError,
+        match=r"opencode\.yml does not pin and verify the approved OpenCode CLI runtime",
+    ):
+        release_verifier.verify_commit_content(repo, "v1.90", candidate)
 
 
 def test_v188_candidate_and_published_v187_bytes_are_mutually_exclusive(

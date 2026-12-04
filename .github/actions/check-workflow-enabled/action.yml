@@ -24,10 +24,11 @@ runs:
     - name: Check workflow status
       id: check
       shell: bash
+      env:
+        WORKFLOW_NAME: ${{ inputs.workflow-name }}
+        FORCE_RUN: ${{ inputs.force-run }}
       run: |
         CONFIG_FILE=".github/workflow-config.yml"
-        WORKFLOW_NAME="${{ inputs.workflow-name }}"
-        FORCE_RUN="${{ inputs.force-run }}"
 
         # force_run이 true면 무조건 enabled
         if [[ "$FORCE_RUN" == "true" ]]; then
@@ -45,22 +46,43 @@ runs:
           exit 0
         fi
 
-        # yq로 설정 읽기 (없으면 grep/sed로 fallback)
         if command -v yq &> /dev/null; then
-          # Use bracket notation to safely handle names with dashes.
-          ENABLED=$(yq ".workflows[\"${WORKFLOW_NAME}\"].enabled // true" "$CONFIG_FILE")
-          CONFIG_JSON=$(yq -o=json ".workflows[\"${WORKFLOW_NAME}\"] // {}" "$CONFIG_FILE")
+          # yq의 // 는 명시적인 false에도 기본값을 적용한다.
+          ENABLED=$(yq '.workflows[strenv(WORKFLOW_NAME)].enabled | select(tag != "!!null")' "$CONFIG_FILE")
+          CONFIG_JSON=$(yq -o=json '.workflows[strenv(WORKFLOW_NAME)] // {}' "$CONFIG_FILE")
         else
-          # yq가 없으면 간단한 grep으로 처리. -A1은 enabled:가 키 바로 다음 줄이 아니면
-          # (예: description:가 먼저면) 빈값→fail-open. 블록을 -A5로 넉넉히 스캔하고 첫 enabled:만 취함.
           echo "::warning::yq command not found. The 'config' output will be empty."
-          ENABLED=$(grep -A5 "^  ${WORKFLOW_NAME}:" "$CONFIG_FILE" | grep -m1 "enabled:" | sed 's/.*enabled: *//' | tr -d ' ')
+          # 두 칸 들여쓰기의 워크플로 블록에서 해당 항목의 직속 필드만 읽는다.
+          ENABLED=$(awk -v workflow="$WORKFLOW_NAME" '
+            /^workflows:[[:space:]]*(#.*)?$/ { in_workflows = 1; next }
+            !in_workflows || /^[[:space:]]*(#.*)?$/ { next }
+            /^[^[:space:]]/ { exit }
+            /^  [^[:space:]]/ {
+              if (in_workflow) exit
+              key = substr($0, 3)
+              sub(/:[[:space:]]*(#.*)?$/, "", key)
+              in_workflow = (key == workflow)
+              next
+            }
+            in_workflow {
+              indent = match($0, /[^ ]/) - 1
+              if (!field_indent) field_indent = indent
+              if (indent != field_indent || $0 !~ /^ +enabled:/) next
+              sub(/^ +enabled:[[:space:]]*/, "")
+              sub(/[[:space:]]*(#.*)?$/, "")
+              if ($0 !~ /^(null|Null|NULL|~)$/) print
+              exit
+            }
+          ' "$CONFIG_FILE")
           if [[ -z "$ENABLED" ]]; then
-            echo "::warning::Could not parse enabled state for '${WORKFLOW_NAME}' via grep fallback; defaulting to enabled"
-            ENABLED="true"
+            echo "::warning::Could not parse enabled state for '${WORKFLOW_NAME}' via awk fallback; defaulting to enabled"
           fi
           CONFIG_JSON="{}"
         fi
+        case "$ENABLED" in
+          ""|True|TRUE|'"true"'|"'true'") ENABLED=true ;;
+          False|FALSE|'"false"'|"'false'") ENABLED=false ;;
+        esac
 
         echo "enabled=$ENABLED" >> $GITHUB_OUTPUT
         echo "config<<EOF" >> $GITHUB_OUTPUT

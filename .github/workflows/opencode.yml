@@ -32,7 +32,7 @@ jobs:
 
       - name: Check workflow config
         id: check
-        uses: jhw7500/automation/.github/actions/check-workflow-enabled@v1.1
+        uses: $/.github/actions/check-workflow-enabled
         with:
           workflow-name: opencode
           force-run: ${{ inputs.force_run && 'true' || 'false' }}
@@ -112,7 +112,7 @@ jobs:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           USE_GITHUB_TOKEN: 'true'
-          MODEL: zai-coding-plan/glm-4.7
+          MODEL: zai-coding-plan/glm-5.3
 
   skipped:
     name: Workflow Skipped

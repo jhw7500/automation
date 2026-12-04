@@ -30,7 +30,7 @@ jobs:
 
       - name: Check workflow config
         id: check
-        uses: jhw7500/automation/.github/actions/check-workflow-enabled@a08141d644ab1036cadd8167d48158e827dcd978
+        uses: $/.github/actions/check-workflow-enabled
         with:
           workflow-name: claude
           force-run: ${{ inputs.force_run && 'true' || 'false' }}

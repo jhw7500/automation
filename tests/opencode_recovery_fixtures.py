@@ -47,7 +47,7 @@ def git(root, *args):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
 
 
-def original_bundle(tmp_path, *, ledger_schema=1):
+def original_bundle(tmp_path, *, ledger_schema=1, model="zai-coding-plan/glm-4.7"):
     repo = tmp_path / "target"
     repo.mkdir()
     git(repo, "init", "-q")
@@ -70,7 +70,7 @@ def original_bundle(tmp_path, *, ledger_schema=1):
         WORKFLOW, CENTRAL, CENTRAL, RUN, ATTEMPT, "in_progress", None)
     request = budget.ClaimRequest(
         REPOSITORY, PR, "opencode", RUN, ATTEMPT, head, full_hash, 1200, "changed",
-        budget.AuthenticatedReview(False, None, None), (), ("zai-coding-plan/glm-4.7",),
+        budget.AuthenticatedReview(False, None, None), (), (model,),
         "final-review/default", "opencode run session")
     claim_state = budget.claim(None, request, {(RUN, ATTEMPT): provenance}).state
     checkpoint = budget.render_checkpoint(claim_state)
@@ -106,7 +106,7 @@ def original_bundle(tmp_path, *, ledger_schema=1):
     candidate = {"schema": 2, "repository": REPOSITORY, "pr": PR,
         "run_id": RUN, "run_attempt": ATTEMPT, "head_sha": head, "full_diff_sha256": full_hash,
         "diff_mode": "full", "claim_checkpoint_sha256": digest(checkpoint), "call_count": 1,
-        "elapsed_seconds": 45, "model_route": ["zai-coding-plan/glm-4.7"], "outcome": "success",
+        "elapsed_seconds": 45, "model_route": [model], "outcome": "success",
         "failure_reason": "none", "review_sha256": digest(review),
         "candidate_validations": [{"attempt": "initial", "sha256": digest(review), "valid": True,
                                   "rule": None, "line": None, "column": None}]}

@@ -217,7 +217,7 @@ class ActionPinsTest(unittest.TestCase):
                 if filename == "opencode-auto-review.yml":
                     self.assertNotIn("opencode github run", run_step["run"])
                     self.assertIn(
-                        'opencode run --model zai-coding-plan/glm-4.7 '
+                        'opencode run --model zai-coding-plan/glm-5.3 '
                         '--format json "$@"',
                         run_step["run"],
                     )
@@ -243,6 +243,7 @@ class ActionPinsTest(unittest.TestCase):
                 else:
                     self.assertEqual("opencode github run", run_step["run"])
                     self.assertEqual("true", run_step["env"]["USE_GITHUB_TOKEN"])
+                    self.assertEqual("zai-coding-plan/glm-5.3", run_step["env"]["MODEL"])
 
 
 if __name__ == "__main__":

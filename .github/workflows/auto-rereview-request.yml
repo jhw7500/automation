@@ -27,7 +27,7 @@ jobs:
 
       - name: Check workflow config
         id: check
-        uses: jhw7500/automation/.github/actions/check-workflow-enabled@v1.1
+        uses: $/.github/actions/check-workflow-enabled
         with:
           workflow-name: auto-rereview-request
           force-run: ${{ inputs.force_run && 'true' || 'false' }}

@@ -34,6 +34,7 @@ from scripts.workflow_catalog import (
 from scripts.workflow_release_inventory import (
     CANONICALIZE_REVIEW_ACTION_ROOT,
     CANONICALIZE_REVIEW_HELPER_ROOT,
+    CHECK_WORKFLOW_ENABLED_ROOT,
     PREPARE_REVIEW_DIFF_ACTION_ROOT,
     REVIEW_INVOCATION_BUDGET_ACTION_ROOT,
     REVIEW_INVOCATION_BUDGET_HELPER_ROOT,
@@ -61,6 +62,7 @@ from scripts.workflow_release_inventory import (
     release_supports_expanded_review_budget,
     release_supports_claude_workflow_validation,
     release_supports_opencode_recovery,
+    release_supports_opencode_glm_53,
     release_supports_claude_rollout_fallback,
     release_supports_observational_token_estimates,
     release_supports_filtered_candidate_preservation,
@@ -68,6 +70,7 @@ from scripts.workflow_release_inventory import (
     release_supports_opencode_provider_failure_classification,
     release_supports_opencode_dismissal_coverage,
     release_supports_claude_caller_pin_diagnostics,
+    release_supports_check_workflow_enabled,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -85,9 +88,19 @@ from scripts.workflow_release_inventory import (
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 COMMIT_AUDIT_CALLER = ".github/workflows/commit-evidence-audit.yml"
 COMMIT_AUDIT_WORKFLOW = "commit-evidence-audit.yml"
-CHECK_WORKFLOW_ENABLED_ACTION = (
+V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION = (
     "jhw7500/automation/.github/actions/check-workflow-enabled@"
     "a08141d644ab1036cadd8167d48158e827dcd978"
+)
+V189_CHECK_WORKFLOW_ENABLED_ACTION = (
+    "jhw7500/automation/.github/actions/check-workflow-enabled@v1.1"
+)
+CHECK_WORKFLOW_ENABLED_ACTION = f"$/{CHECK_WORKFLOW_ENABLED_ROOT.path.parent.as_posix()}"
+EXPECTED_CHECK_WORKFLOW_ENABLED_SHA256 = (
+    "6d20674e4e639c61e90186b510be050e6d425eb5c120bf4cfd1e78b63278e0b1"
+)
+EXPECTED_CHECK_WORKFLOW_ENABLED_PARSED_SHA256 = (
+    "ba9d4d0e67e4b4428cc3a3d5411510e11bfe38b04215394cfd6596cbd9ea7b7d"
 )
 CLAUDE_CODE_ACTION = (
     "anthropics/claude-code-action@"
@@ -97,6 +110,8 @@ CACHE_ACTION = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 UPLOAD_ARTIFACT_ACTION = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 DOWNLOAD_ARTIFACT_ACTION = "actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093"
 OPENCODE_VERSION = "1.18.17"
+OPENCODE_MODEL = "zai-coding-plan/glm-5.3"
+V189_OPENCODE_MODEL = "zai-coding-plan/glm-4.7"
 OPENCODE_ARCHIVE_SHA256 = (
     "3f14a4c61c7f6b0d3b6d933d1d212e64e19683eba6fa453ad98e46303afe144a"
 )
@@ -108,6 +123,9 @@ OPENCODE_REVIEW_RUN_V147_SHA256 = (
 )
 OPENCODE_REVIEW_RUN_V188_SHA256 = (
     "05b3457574f610e1767a65c4357b56e6980b27debcfd32e21f44e271cac1cdc7"
+)
+OPENCODE_REVIEW_RUN_V190_SHA256 = (
+    "2340374b94c3d4dffef9bbda7a3c584ecc6e12ee8eb6e95209cd306d8a4525de"
 )
 OPENCODE_AUTO_REVIEW_SHA256 = (
     "a38218bc27e672f7f7bde1873b9fa3de811057490f3fab7dc91c74d03d80ba97"
@@ -733,7 +751,6 @@ APPROVED_GEMINI_ACTIONS = frozenset(
         CHECKOUT_ACTION,
         "actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea",
         "google-github-actions/run-gemini-cli@v0",
-        "jhw7500/automation/.github/actions/check-workflow-enabled@v1.1",
         SETUP_GEMINI_AUTH,
     }
 )
@@ -882,8 +899,11 @@ EXPECTED_GEMINI_FALLBACK_QUOTA_REASON_SHA256 = (
     "aa74613974030ae753c08852abf56c91f731b6fe6c229cbc4a321636b9894ff7"
 )
 # v1.86 emits one fixed-format review-outcome notice per run (#187).
-EXPECTED_GEMINI_REVIEW_OUTCOME_SHA256 = (
+V189_GEMINI_REVIEW_OUTCOME_SHA256 = (
     "17cd9d49cbea83745604904a96afc03e473b8b53dc92d3eb7e16229801686ce5"
+)
+EXPECTED_GEMINI_CHECK_WORKFLOW_ENABLED_SHA256 = (
+    "eb5b829fe486c9eeeb0e990cb9091ffa6a4e38dcef345d243b87a8260b632483"
 )
 EXPECTED_REVIEW_INVOCATION_BUDGET_HELPER_SHA256_V176 = "3e8decf2bf21d007d40c0dc011b173ed0af6b2e15ae8827ae51f6986e90b813f"
 EXPECTED_REVIEW_INVOCATION_BUDGET_HELPER_SHA256_V177 = "5b53efd67b4728e01ddbd029c13dd039d93cc0c94b86bccb4e1fc1a4486c6cda"
@@ -1444,6 +1464,20 @@ REVIEW_DIFF_DEPENDENCY_WORKFLOWS = (
     "claude-code-review.yml",
     "gemini-auto-review.yml",
     "opencode-auto-review.yml",
+)
+CHECK_WORKFLOW_ENABLED_WORKFLOWS = (
+    "auto-rereview-request",
+    "claude",
+    "claude-code-review",
+    "gemini-auto-review",
+    "gemini-chat",
+    "gemini-dispatch",
+    "gemini-invoke",
+    "gemini-review",
+    "gemini-scheduled-triage",
+    "gemini-triage",
+    "opencode",
+    "opencode-auto-review",
 )
 CANONICALIZE_REVIEW_WORKFLOWS = frozenset(
     {"claude-code-review.yml", "gemini-auto-review.yml"}
@@ -2590,11 +2624,12 @@ def verify_opencode_runtime(
     step_name: str,
     workflow_name: str,
     *,
+    expected_model: str,
     generic_run: bool = False,
     allow_legacy_generic: bool = False,
     workflow_sha256: str | None = None,
 ) -> dict:
-    """Require a digest-verified CLI and the workflow-specific command boundary."""
+    """Require the release's approved CLI, model, and command boundary."""
     try:
         cache = next(
             item
@@ -2620,9 +2655,13 @@ def verify_opencode_runtime(
     run_script = run_step.get("run", "")
     run_env = run_step.get("env", {})
     legacy_generic_contract = (
-        "opencode run --model zai-coding-plan/glm-4.7 --format json "
+        f"opencode run --model {expected_model} --format json "
         "--file review-full.diff --file review-scope.json"
     ) in run_script
+    inline_review_input_digests = {
+        V189_RELEASE_SHA256[".github/workflows/opencode-auto-review.yml"],
+        EXPECTED_CLAUDE_FALLBACK_SHA256[".github/workflows/opencode-auto-review.yml"],
+    }
     current_diagnostics_contract = workflow_sha256 in {
         EXPECTED_REVIEW_INVOCATION_BUDGET_WORKFLOW_SHA256["opencode"],
         EXPECTED_REVIEW_POLICY_WORKFLOW_SHA256["opencode"],
@@ -2641,14 +2680,9 @@ def verify_opencode_runtime(
         V182_OPENCODE_AUTO_REVIEW_SHA256,
         V185_OPENCODE_AUTO_REVIEW_SHA256,
         V187_OPENCODE_AUTO_REVIEW_SHA256,
-        EXPECTED_CLAUDE_FALLBACK_SHA256[".github/workflows/opencode-auto-review.yml"],
+        *inline_review_input_digests,
     }
-    inline_review_input_contract = (
-        workflow_sha256
-        == EXPECTED_CLAUDE_FALLBACK_SHA256[
-            ".github/workflows/opencode-auto-review.yml"
-        ]
-    )
+    inline_review_input_contract = workflow_sha256 in inline_review_input_digests
     initial_validation_argument = " initial" if current_diagnostics_contract else ""
     repair_validation_argument = " repair" if current_diagnostics_contract else ""
     format_sequence = (
@@ -2694,12 +2728,12 @@ def verify_opencode_runtime(
             V182_OPENCODE_AUTO_REVIEW_SHA256,
             V185_OPENCODE_AUTO_REVIEW_SHA256,
             V187_OPENCODE_AUTO_REVIEW_SHA256,
-            EXPECTED_CLAUDE_FALLBACK_SHA256[".github/workflows/opencode-auto-review.yml"],
+            *inline_review_input_digests,
         }
         and run_step.get("shell") == "bash"
         and run_env.get("CANDIDATE_NONCE")
         == "${{ needs.opencode-prepare.outputs.candidate_nonce }}"
-        and 'opencode run --model zai-coding-plan/glm-4.7 --format json "$@"'
+        and f'opencode run --model {expected_model} --format json "$@"'
         in run_script
         and (
             (
@@ -2814,6 +2848,7 @@ def verify_opencode_runtime(
             OPENCODE_REVIEW_RUN_SHA256,
             OPENCODE_REVIEW_RUN_V147_SHA256,
             OPENCODE_REVIEW_RUN_V188_SHA256,
+            OPENCODE_REVIEW_RUN_V190_SHA256,
         }
         and format_sequence_is_ordered
     )
@@ -2845,7 +2880,7 @@ def verify_opencode_runtime(
         and "sha256sum --check -" in install_script
         and '"$install_dir/opencode" --version' in install_script
         and (generic_contract if generic_run else github_contract)
-        and (generic_run or run_step.get("env", {}).get("MODEL") == "zai-coding-plan/glm-4.7")
+        and (generic_run or run_env.get("MODEL") == expected_model)
     )
     if not runtime_is_pinned:
         raise ReleaseVerificationError(
@@ -2884,6 +2919,16 @@ def _release_inventory(tree: VerifiedCommitTree, ref: str) -> None:
         raise ReleaseVerificationError(
             "release inventory is incomplete or invalid"
         ) from None
+
+
+def _verify_check_workflow_enabled_action(tree: VerifiedCommitTree) -> None:
+    payload = tree.read_file(CHECK_WORKFLOW_ENABLED_ROOT.path)
+    if hashlib.sha256(payload).hexdigest() != EXPECTED_CHECK_WORKFLOW_ENABLED_SHA256:
+        raise ReleaseVerificationError("check-workflow-enabled action digest differs")
+    parsed = _load_release_yaml(payload, reject_duplicate_keys=True)
+    canonical = json.dumps(parsed, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != EXPECTED_CHECK_WORKFLOW_ENABLED_PARSED_SHA256:
+        raise ReleaseVerificationError("check-workflow-enabled action parsed contract differs")
 
 
 def _release_version(ref: str) -> tuple[int, ...]:
@@ -6268,7 +6313,7 @@ def require_budget_workflow_contract(
                     'OPENCODE_DISABLE_PROJECT_CONFIG='
                     '"$OPENCODE_DISABLE_PROJECT_CONFIG" '
                     'OPENCODE_CONFIG_CONTENT="$OPENCODE_CONFIG_CONTENT" '
-                    'opencode run --model zai-coding-plan/glm-4.7 '
+                    f'opencode run --model {V189_OPENCODE_MODEL} '
                     '--format json "$@" < "$prompt_path" > "$output_path"',
                     (),
                 ),
@@ -6362,6 +6407,8 @@ def _verify_review_invocation_budget(
                       _load_release_yaml(payload, reject_duplicate_keys=True))
             _fallback_parsed_seal(relative, parsed, ref)
             expected = EXPECTED_CLAUDE_FALLBACK_SHA256[relative]
+            if not release_supports_check_workflow_enabled(ref):
+                expected = V189_RELEASE_SHA256.get(relative, expected)
             if (
                 relative == ".github/workflows/claude-code-review.yml"
                 and _release_version(ref)
@@ -6422,7 +6469,9 @@ def _verify_review_invocation_budget(
                 raise ReleaseVerificationError("invocation-budget authenticated source digest differs")
         require_budget_workflow_contract(tree, "gemini-auto-review.yml", "gemini", review_policy=True)
         expected_gemini = (
-            EXPECTED_GEMINI_REVIEW_OUTCOME_SHA256
+            EXPECTED_GEMINI_CHECK_WORKFLOW_ENABLED_SHA256
+            if release_supports_check_workflow_enabled(ref)
+            else V189_GEMINI_REVIEW_OUTCOME_SHA256
             if release_supports_review_outcome_annotation(ref)
             else EXPECTED_GEMINI_FALLBACK_QUOTA_REASON_SHA256
             if release_supports_gemini_fallback_quota_reason(ref)
@@ -6555,6 +6604,8 @@ def expected_review_actions(ref: str, workflow: str) -> list[str]:
     """Return the exact ordered release-local action dependencies."""
 
     actions: list[str] = []
+    if release_supports_check_workflow_enabled(ref):
+        actions.append(CHECK_WORKFLOW_ENABLED_ACTION)
     if release_supports_review_policy(ref):
         actions.append(REVIEW_POLICY_ACTION)
     if _release_version(ref) >= (1, 46) and workflow == "gemini-auto-review.yml":
@@ -6840,6 +6891,23 @@ def _verify_review_action_dependencies(
                 raise ReleaseVerificationError(
                     f"{name} prepare-review-diff output directory contract is invalid"
                 )
+
+
+def _verify_check_workflow_enabled_callers(documents: dict[str, dict]) -> None:
+    for workflow in CHECK_WORKFLOW_ENABLED_WORKFLOWS:
+        name = f"{workflow}.yml"
+        message = f"{name} does not use the release-owned check-workflow-enabled action"
+        try:
+            steps = documents[name]["jobs"]["check-enabled"]["steps"]
+            check = [
+                (step.get("uses"), step.get("with", {}).get("workflow-name"))
+                for step in steps
+                if step.get("id") == "check"
+            ]
+        except (AttributeError, KeyError, TypeError):
+            raise ReleaseVerificationError(message) from None
+        if check != [(CHECK_WORKFLOW_ENABLED_ACTION, workflow)]:
+            raise ReleaseVerificationError(message)
 
 
 def _named_step(job: object, name: str) -> dict:
@@ -7544,7 +7612,12 @@ def _verify_gemini_workflow(name: str, document: dict, ref: str) -> None:
         if _release_version(ref) >= (1, 46) and name == "gemini-auto-review.yml"
         else SETUP_GEMINI_AUTH
     )
-    approved_actions = APPROVED_GEMINI_ACTIONS | {expected_setup_action}
+    expected_check_action = (
+        CHECK_WORKFLOW_ENABLED_ACTION
+        if release_supports_check_workflow_enabled(ref)
+        else V189_CHECK_WORKFLOW_ENABLED_ACTION
+    )
+    approved_actions = APPROVED_GEMINI_ACTIONS | {expected_setup_action, expected_check_action}
     if release_supports_prepare_review_diff(ref):
         approved_actions |= {PREPARE_REVIEW_DIFF_ACTION}
     if release_supports_canonicalize_review(ref):
@@ -7791,6 +7864,8 @@ def _verify_opencode_recovery(tree: VerifiedCommitTree, ref: str) -> None:
         for relative, expected in EXPECTED_OPENCODE_RECOVERY_SHA256.items():
             if release_supports_claude_rollout_fallback(ref):
                 expected = EXPECTED_CLAUDE_FALLBACK_SHA256.get(relative, expected)
+                if not release_supports_opencode_glm_53(ref):
+                    expected = V189_RELEASE_SHA256.get(relative, expected)
             if (
                 relative == ".github/actions/recover-opencode-review/evidence.py"
                 and release_supports_claude_rollout_fallback(ref)
@@ -7853,21 +7928,19 @@ def _verify_opencode_recovery(tree: VerifiedCommitTree, ref: str) -> None:
 
 
 # Reviewed fallback inputs, never calculated from the candidate at verification time.
-# The current seals require the v1.86 review-outcome annotation. Separate
-# historical router and review seals preserve exact immutable releases. Parsed
-# seals retain all existing policy statements, and raw seals additionally
-# authenticate exact bytes.
+# Separate historical router and review seals preserve exact immutable releases.
+# Parsed seals retain the policy statements, and raw seals authenticate exact bytes.
 EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/claude-rollout-fallback/action.yml": "ee4b8e6b88ebfc1d0691e032da93b03ba8268fac1bd9377a26554d8200621c0a",
     ".github/actions/claude-rollout-fallback/contract.py": "ae39e0f9c0a1faa6831559c93150fca7f768fbaa0257aade70f045abd0eafff6",
     "scripts/verify_claude_rollout_fallback.py": "91b986a63ec0ab97d072b9b7a906b2191d6a4de4adae8025fc5d4855fab883f5",
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
-    ".github/workflows/claude.yml": "914229686af627e5404bb730e376b18a9db7c4bbb4a707e385a0a6ce3473c82a",
-    ".github/workflows/claude-code-review.yml": "2eb0f23451cda794339ca05f52f2b40d0444ca3f3296d23cd8c0bf2dcb556835",
-    ".github/workflows/opencode-auto-review.yml": "82eda62bc21e042db1f8eeb2dde6bf7f1a1b539e6f50771739b621dabc99ae82",
-    ".github/actions/recover-opencode-review/evidence.py": "a267d8a4c6a490f9c56a9113c1fc1c13de4f1240daea8b0719a9b525dc781a37",
-    ".github/actions/recover-opencode-review/replay.js": "b11e1d9a441377f09ddcfdeadc4996819dbaa097e53f9a05adb681583ee1a46d",
+    ".github/workflows/claude.yml": "c8edbbc7e2cf9dc22b12c2d8fc2dcddd4c7c5ebc375415334967ed360f126655",
+    ".github/workflows/claude-code-review.yml": "0c7f93fa1c3567e23ae167234ff01807d777feadcf3330fa946820e7f295bc77",
+    ".github/workflows/opencode-auto-review.yml": "e33c0340d1a209ae26df17c456b8c2dc87e6c97a2253ccc1e72de378b075525f",
+    ".github/actions/recover-opencode-review/evidence.py": "67c0f7592cdcab3562434f66ce5335dcd90d93fd45750e51c52f4888b167b571",
+    ".github/actions/recover-opencode-review/replay.js": "07cff58938e8803cd98c2f5b80840d14d7209378e680d17209536f2a14882aff",
     ".github/actions/recover-opencode-review/receipt.js": "49a10b88745fce3ef3e43d6f4b5a0448b70d5e37b40e358d530a0f99dcd51d82",
 }
 EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
@@ -7876,6 +7949,20 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     "scripts/verify_claude_rollout_fallback.py": "76d20b6674e4323c4971b0c27cbbac35c0641e363856d022fdbcb43ac71ce2f2",
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
+    ".github/workflows/claude.yml": "a411924c1aa2628c41dd5fe4a479947e7215308e638853ec4c25764617f27f9c",
+    ".github/workflows/claude-code-review.yml": "9b550e6c19b3632ab2cf0e7e6e3dca847113a265530466930d32baa02b57f2af",
+    ".github/workflows/opencode-auto-review.yml": "88b16f0573edbd40265fc521476f23a4b5632a01d7fb4f0428035620b8591b61",
+    ".github/actions/recover-opencode-review/evidence.py": "07228f1a945f1223aafa57f762d8f684d9a9a86ec637d056c214a567133867b8",
+}
+V189_RELEASE_SHA256 = {
+    ".github/workflows/claude.yml": "914229686af627e5404bb730e376b18a9db7c4bbb4a707e385a0a6ce3473c82a",
+    ".github/workflows/claude-code-review.yml": "2eb0f23451cda794339ca05f52f2b40d0444ca3f3296d23cd8c0bf2dcb556835",
+    ".github/workflows/gemini-auto-review.yml": V189_GEMINI_REVIEW_OUTCOME_SHA256,
+    ".github/workflows/opencode-auto-review.yml": "82eda62bc21e042db1f8eeb2dde6bf7f1a1b539e6f50771739b621dabc99ae82",
+    ".github/actions/recover-opencode-review/evidence.py": "a267d8a4c6a490f9c56a9113c1fc1c13de4f1240daea8b0719a9b525dc781a37",
+    ".github/actions/recover-opencode-review/replay.js": "b11e1d9a441377f09ddcfdeadc4996819dbaa097e53f9a05adb681583ee1a46d",
+}
+V189_RELEASE_PARSED_SHA256 = {
     ".github/workflows/claude.yml": "b388e789f7ebc6f720b634abe64e6edc41d3072cf7bca703978186d0f6d262c2",
     ".github/workflows/claude-code-review.yml": "3d1e5a48ae468cd7aa5f90c4d28e089b5e39c0156cbb143244878e5d9ae29ca7",
     ".github/workflows/opencode-auto-review.yml": "e1800dc0609696c2b62fa3c1862c75d92996c370a93265eb1a8d0e0d0cafadf1",
@@ -8052,6 +8139,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_check_workflow_enabled(ref):
+        expected = V189_RELEASE_PARSED_SHA256.get(relative, expected)
     if (
         relative == ".github/workflows/claude.yml"
         and _release_version(ref) < CLAUDE_FALLBACK_HARDENING_RELEASE
@@ -8206,7 +8295,12 @@ def require_claude_fallback_permissions(
         raise ReleaseVerificationError(
             "Claude review check-workflow-enabled action is not immutable"
         ) from None
-    if check_actions != [CHECK_WORKFLOW_ENABLED_ACTION]:
+    expected_check_action = (
+        CHECK_WORKFLOW_ENABLED_ACTION
+        if release_supports_check_workflow_enabled(ref)
+        else V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION
+    )
+    if check_actions != [expected_check_action]:
         raise ReleaseVerificationError(
             "Claude review check-workflow-enabled action is not immutable"
         )
@@ -8242,7 +8336,12 @@ def require_claude_fallback_routes(router: object, ref: str) -> None:
                 for step in jobs["check-enabled"]["steps"]
                 if step.get("id") == "check"
             ]
-            if check_actions != [CHECK_WORKFLOW_ENABLED_ACTION]:
+            expected_check_action = (
+                CHECK_WORKFLOW_ENABLED_ACTION
+                if release_supports_check_workflow_enabled(ref)
+                else V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION
+            )
+            if check_actions != [expected_check_action]:
                 raise ReleaseVerificationError(
                     "Claude fallback check-workflow-enabled action is not immutable"
                 )
@@ -8387,6 +8486,8 @@ def verify_claude_rollout_fallback_contract(
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_check_workflow_enabled(ref):
+                expected = V189_RELEASE_SHA256.get(relative, expected)
             if (
                 relative == ".github/workflows/claude.yml"
                 and _release_version(ref) < CLAUDE_FALLBACK_HARDENING_RELEASE
@@ -8612,6 +8713,8 @@ def _verify_commit_content(
     if _release_version(ref) >= (1, 40):
         _release_inventory(tree, ref)
         _verify_setup_gemini_auth(tree, ref)
+    if release_supports_check_workflow_enabled(ref):
+        _verify_check_workflow_enabled_action(tree)
     if release_supports_claude_rollout_fallback(ref):
         with tempfile.TemporaryDirectory(prefix="verify-claude-fallback-") as temporary:
             candidate_root = Path(temporary)
@@ -8673,6 +8776,8 @@ def _verify_commit_content(
             continue
         documents[relative.name] = data if isinstance(data, dict) else {}
 
+    if release_supports_check_workflow_enabled(ref):
+        _verify_check_workflow_enabled_callers(documents)
     _verify_claude_code_action_pin(ref, documents)
     _verify_review_action_dependencies(ref, documents)
     if release_supports_review_policy(ref):
@@ -8745,10 +8850,14 @@ def _verify_commit_content(
         ref,
         revision,
     ) in APPROVED_LEGACY_GENERIC_OPENCODE_RELEASES
+    opencode_model = (
+        OPENCODE_MODEL if release_supports_opencode_glm_53(ref) else V189_OPENCODE_MODEL
+    )
     step = verify_opencode_runtime(
         job,
         "Run OpenCode PR review",
         "opencode-auto-review.yml",
+        expected_model=opencode_model,
         generic_run=modern_auto_review,
         allow_legacy_generic=approved_legacy_opencode_release,
         workflow_sha256=hashlib.sha256(
@@ -9249,7 +9358,9 @@ def _verify_commit_content(
         )
     except (KeyError, TypeError, StopIteration) as exc:
         raise ReleaseVerificationError("opencode.yml structure is missing") from exc
-    command_step = verify_opencode_runtime(command_job, "Run opencode", "opencode.yml")
+    command_step = verify_opencode_runtime(
+        command_job, "Run opencode", "opencode.yml", expected_model=opencode_model
+    )
     if command_checkout.get("with", {}).get("persist-credentials") != "true":
         raise ReleaseVerificationError(
             "opencode.yml cannot authenticate private repository fetch"

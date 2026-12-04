@@ -467,17 +467,14 @@ def test_claude_review_skip_job_has_no_permissions():
     assert skipped_job["permissions"] == {}
 
 
-def test_claude_review_gate_uses_immutable_check_action():
+def test_claude_review_gate_uses_check_action_from_workflow_commit():
     check_step = _step(
         REVIEW_WORKFLOWS["claude-code-review"],
         "check-enabled",
         "Check workflow config",
     )
 
-    assert check_step["uses"] == (
-        "jhw7500/automation/.github/actions/check-workflow-enabled@"
-        "a08141d644ab1036cadd8167d48158e827dcd978"
-    )
+    assert check_step["uses"] == "$/.github/actions/check-workflow-enabled"
 
 
 def _job_needs(job: dict) -> set[str]:
@@ -9103,7 +9100,7 @@ def test_opencode_budget_claim_is_sealed_before_tokenless_model_job():
         "force-review": "${{ inputs.force_review && 'true' || 'false' }}",
         "input-files-json": "${{ format('[\"{0}/review-full.diff\",\"{0}/review-scope.json\"]', github.workspace) }}",
         "authenticated-review-json": "${{ steps.ctx.outputs.authenticated_review_json }}",
-        "model-route-json": '["zai-coding-plan/glm-4.7"]',
+        "model-route-json": '["zai-coding-plan/glm-5.3"]',
         "effort": "final-review/default",
         "max-rounds": "${{ vars.REVIEW_MAX_ROUNDS }}",
         "checkpoint-file": "${{ runner.temp }}/opencode-review-budget-claim.json",
@@ -9174,7 +9171,7 @@ def test_opencode_invocation_budget_guards_every_model_dependency_and_counts_bef
     for durability_gate in ("os.O_EXCL", "os.O_NOFOLLOW", "os.fsync", "os.replace", "os.O_DIRECTORY"):
         assert durability_gate in wrapper
     assert wrapper.index("os.replace(temporary, destination)") < wrapper.index(
-        "opencode run --model zai-coding-plan/glm-4.7"
+        "opencode run --model zai-coding-plan/glm-5.3"
     )
     assert command.count("run_opencode ") == 2
     assert materialize["if"] == (
@@ -9209,7 +9206,7 @@ def test_opencode_budget_candidate_envelope_is_exact_and_mode_aware():
         assert f'"{field}"' in materialize
     assert "lstat" in materialize and "S_ISREG" in materialize
     assert "0o600" in materialize
-    assert 'model_route != ["zai-coding-plan/glm-4.7"]' in materialize
+    assert 'model_route != ["zai-coding-plan/glm-5.3"]' in materialize
     assert 'preserve_rejected(repaired_path, "review-repaired.md")' in materialize
     assert "repaired_path.unlink(missing_ok=True)" in materialize
     assert upload["if"] == (
@@ -9422,7 +9419,7 @@ def test_opencode_model_is_tokenless_generic_run_with_exact_candidate_artifact()
     command = model["run"]
     assert "opencode github run" not in command
     assert (
-        'opencode run --model zai-coding-plan/glm-4.7 --format json "$@"'
+        'opencode run --model zai-coding-plan/glm-5.3 --format json "$@"'
     ) in command
     assert "--file review-full.diff --file review-scope.json" not in command
     assert "BEGIN_UNTRUSTED_REVIEW_INPUT_JSON" in command
@@ -13015,6 +13012,9 @@ def test_opencode_format_repair_treats_candidate_as_data_and_has_no_repo_files(t
     assert "--file" not in calls[0]["argv"]
     assert "--file" not in calls[1]["argv"]
     for call in calls:
+        assert call["argv"][:5] == [
+            "run", "--model", "zai-coding-plan/glm-5.3", "--format", "json",
+        ]
         assert not {
             "GITHUB_TOKEN",
             "GH_TOKEN",
@@ -14408,7 +14408,7 @@ def _run_opencode_canonicalize(
                 "run_attempt": int(sealed_run_attempt or run_attempt),
                 "head_sha": attempt_head,
                 "full_diff_sha256": full_diff_sha256,
-                "model_route": ["zai-coding-plan/glm-4.7"],
+                "model_route": ["zai-coding-plan/glm-5.3"],
                 "effort": "final-review/default",
                 "call_count": 0,
                 "elapsed_seconds": 0,
@@ -14551,7 +14551,7 @@ def _run_opencode_canonicalize(
             "claim_checkpoint_sha256": budget_checkpoint_sha256,
             "call_count": candidate_call_count,
             "elapsed_seconds": candidate_elapsed_seconds,
-            "model_route": ["zai-coding-plan/glm-4.7"],
+            "model_route": ["zai-coding-plan/glm-5.3"],
             "outcome": "success" if candidate_succeeded else "failure",
             "failure_reason": "none" if candidate_succeeded else (
                 failure_reason
@@ -14615,7 +14615,7 @@ def _run_opencode_canonicalize(
         "REVIEW_FAILURE_REASON": failure_reason,
         "REVIEW_CALL_COUNT": str(candidate_call_count) if candidate_available else "",
         "REVIEW_ELAPSED_SECONDS": str(candidate_elapsed_seconds) if candidate_available else "",
-        "REVIEW_MODEL_ROUTE_JSON": '["zai-coding-plan/glm-4.7"]' if candidate_available else "",
+        "REVIEW_MODEL_ROUTE_JSON": '["zai-coding-plan/glm-5.3"]' if candidate_available else "",
         "SNAPSHOT_PATH": str(snapshot_override or snapshot),
         "ATTESTATIONS_PATH": str(attestations),
         "REVIEW_DIFF_PATH": str(full_diff),
@@ -16438,6 +16438,7 @@ def test_opencode_candidate_artifact_failures_publish_no_success(
         {"call_count": "1"},
         {"elapsed_seconds": -1},
         {"model_route": ["other-provider/model"]},
+        {"model_route": ["zai-coding-plan/glm-4.7"]},
         {"claim_checkpoint_sha256": "00" * 32},
         {"diff_mode": "unchanged"},
         {"unexpected": True},
@@ -16446,6 +16447,7 @@ def test_opencode_candidate_artifact_failures_publish_no_success(
         "call-count-type",
         "negative-elapsed",
         "route-mismatch",
+        "retired-model",
         "claim-mismatch",
         "mode-mismatch",
         "extra-key",
@@ -16516,7 +16518,7 @@ def test_opencode_budget_canonicalizer_exports_validated_candidate_metrics(
     assert outputs["budget_metrics_valid"][-1] == "true"
     assert outputs["validated_call_count"] == [expected_count]
     assert outputs["validated_elapsed_seconds"] == ["1"]
-    assert outputs["validated_model_route_json"] == ['["zai-coding-plan/glm-4.7"]']
+    assert outputs["validated_model_route_json"] == ['["zai-coding-plan/glm-5.3"]']
     assert outputs["validated_candidate_outcome"] == [outcome]
     assert outputs["validated_failure_reason"] == [expected_reason]
 
@@ -19918,6 +19920,15 @@ def test_opencode_provider_failure_without_an_error_event_stays_provider_failed(
     )
 
     _assert_provider_failure_unchanged(envelope, outputs)
+
+
+def test_opencode_model_not_found_does_not_produce_a_successful_candidate(tmp_path):
+    event = json.dumps({
+        "type": "error",
+        "error": {"name": "ModelNotFoundError", "data": {"message": "Model not found"}},
+    })
+    envelope, outputs = _classify_opencode_streams(tmp_path, [event])
+    _assert_provider_failure_unchanged(envelope, outputs, "provider_failed")
 
 
 def test_opencode_candidate_contract_failure_without_text_or_error_is_empty_output(tmp_path):

@@ -3,12 +3,17 @@
 # although the hosted runner does; keep the narrowly scoped compatibility
 # exception and continue linting every other action reference.
 paths:
+  .github/workflows/auto-rereview-request.yml:
+    ignore:
+      - &check-workflow-enabled 'specifying action "\$/\.github/actions/check-workflow-enabled" in invalid format because ref is missing'
   .github/workflows/claude.yml:
     ignore:
+      - *check-workflow-enabled
       - 'specifying action "\$/\.github/actions/claude-rollout-fallback" in invalid format because ref is missing'
       - 'reusable workflow call "\$/\.github/workflows/claude-code-review\.yml" at "uses" is not following the format'
   .github/workflows/claude-code-review.yml:
     ignore:
+      - *check-workflow-enabled
       - 'specifying action "\$/\.github/actions/prepare-review-diff" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/claude-rollout-fallback" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/review-invocation-budget" in invalid format because ref is missing'
@@ -16,13 +21,36 @@ paths:
       - 'specifying action "\$/\.github/actions/resolve-review-policy" in invalid format because ref is missing'
   .github/workflows/gemini-auto-review.yml:
     ignore:
+      - *check-workflow-enabled
       - 'specifying action "\$/\.github/actions/setup-gemini-auth" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/prepare-review-diff" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/review-invocation-budget" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/canonicalize-review" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/resolve-review-policy" in invalid format because ref is missing'
+  .github/workflows/gemini-chat.yml:
+    ignore:
+      - *check-workflow-enabled
+  .github/workflows/gemini-dispatch.yml:
+    ignore:
+      - *check-workflow-enabled
+  .github/workflows/gemini-invoke.yml:
+    ignore:
+      - *check-workflow-enabled
+  .github/workflows/gemini-review.yml:
+    ignore:
+      - *check-workflow-enabled
+  .github/workflows/gemini-scheduled-triage.yml:
+    ignore:
+      - *check-workflow-enabled
+  .github/workflows/gemini-triage.yml:
+    ignore:
+      - *check-workflow-enabled
   .github/workflows/opencode-auto-review.yml:
     ignore:
+      - *check-workflow-enabled
       - 'specifying action "\$/\.github/actions/prepare-review-diff" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/review-invocation-budget" in invalid format because ref is missing'
       - 'specifying action "\$/\.github/actions/resolve-review-policy" in invalid format because ref is missing'
+  .github/workflows/opencode.yml:
+    ignore:
+      - *check-workflow-enabled
