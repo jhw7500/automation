@@ -427,6 +427,24 @@ def test_admission_binds_failure_before_provider_or_budget() -> None:
     assert canonical_request_body(admission.request) == REQUEST_BODY
 
 
+def test_freeform_automatic_failure_preserves_unscored_prior_review() -> None:
+    request = parse_request_body(REQUEST_BODY)
+    state = {**AUTOMATIC_STATE, "quality_schema": 2, "successful_head": "a" * 40,
+             "full_diff_sha256": "b" * 64}
+    comment = _automatic_comment()
+    def set_state():
+        raw = json.dumps(state, separators=(",", ":"))
+        comment["body"] = AUTOMATIC_BODY.replace(AUTOMATIC_STATE_BYTES.decode(), raw)
+        return raw.encode()
+
+    raw = set_state()
+    assert contract.require_automatic_failure_state([comment], request) == (887, raw)
+    state["accepted_count"] = 0
+    set_state()
+    with pytest.raises(ContractError, match="automatic_state_invalid"):
+        contract.require_automatic_failure_state([comment], request)
+
+
 @pytest.mark.parametrize(("conclusion", "accepted"), [("success", True), ("failure", False)])
 def test_admission_accepts_the_review_outcome_step_only_while_it_succeeds(
     conclusion: str, accepted: bool,

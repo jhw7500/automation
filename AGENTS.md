@@ -101,7 +101,8 @@ PATH=/usr/bin:/bin /usr/bin/gh pr create --base main --title "<title>" --body-fi
 - `@codex review`는 사람 계정이 단 코멘트여야 한다. 봇이 단 멘션은 거부된다.
 - 결과는 sticky 코멘트로 제자리 갱신된다. 머리의 `automation-state` JSON을 읽는다. 공통 필드는
   `attempt_status`·`attempt_head`·`successful_head` 등이다. Claude·Gemini(schema 3)는
-  `review_execution`과 `accepted_count`·`filtered_count` 같은 품질 필드를 더 내고, OpenCode는
+  `review_execution`과 품질 필드를 포함한다. v1.91부터 Claude는 자유 형식 Markdown을 게시하며
+  `quality_schema: 2`의 건수·심각도는 모두 null이다. 이전 리뷰를 재사용하면 기존 품질 스키마를 보존한다. OpenCode는
   schema 2를 유지해 이 필드들이 없다. 각 필드가 가질 수 있는 값과 의미는 여기 옮기지 않는다 —
   `docs/workflows/contracts.md`의 state 절이 정본이다. job success만으로 리뷰가 돌았다고
   판정하지 않는다.

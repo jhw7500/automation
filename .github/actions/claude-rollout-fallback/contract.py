@@ -620,8 +620,12 @@ def _valid_preserved_quality(state: dict[str, object]) -> bool:
         and SHA_RE.fullmatch(successful) is not None
         and isinstance(digest, str)
         and DIGEST_RE.fullmatch(digest) is not None
-        and all(type(value) is int and 0 <= value <= MAX_SAFE_INTEGER for value in values)
-        and severity in {"none", "MEDIUM", "HIGH", "CRITICAL"}
+        and (
+            all(value is None for value in values) and severity is None
+            if state["quality_schema"] == 2
+            else all(type(value) is int and 0 <= value <= MAX_SAFE_INTEGER for value in values)
+            and severity in {"none", "MEDIUM", "HIGH", "CRITICAL"}
+        )
     )
 
 
@@ -640,7 +644,8 @@ def require_automatic_failure_state(
         if (
             set(state) != FAILURE_STATE_KEYS
             or state.get("schema") != 3
-            or state.get("quality_schema") != 1
+            or type(state.get("quality_schema")) is not int
+            or state["quality_schema"] not in (1, 2)
             or state.get("attempt_head") != request.expected_head_sha
             or state.get("attempt_status") != "failure"
             or state.get("diff_mode") not in {"full", "delta", "unavailable"}

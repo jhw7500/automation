@@ -885,7 +885,27 @@ therefore travel together at the immutable automation commit selected by the cal
 verification requires both regular `100644` action files for `v1.45+` and rejects a workflow
 dependency without that inventory; the historical `v1.44` inventory remains unchanged.
 
-Beginning with `v1.46`, Claude and Gemini then call the shared canonicalizer exactly once:
+### Claude free-form reviews (v1.91+)
+
+Claude reads the prepared full or delta diff and can search the checkout with Grep and Glob.
+It writes a Markdown review to `claude-review.md`, describing bugs or regressions, their
+triggers and impact. A review with no actionable findings uses the sentence `No issues found.`.
+The workflow publishes the complete review in its authenticated sticky comment. File references,
+headings, severity labels and JSON-like examples in that body are ordinary Markdown.
+
+Publication requires successful provider execution, a nonempty UTF-8 regular file of at most 65,536 bytes, a
+current PR head and a comment that fits the existing size limit. The workflow owns the state
+envelope, stale-run checks, failure preservation, unchanged reuse and invocation budget.
+Free-form reviews use `quality_schema: 2` with `accepted_count`, `filtered_count`,
+`normalized_count` and `filtered_max_severity` all null. They have no mechanically counted
+finding IDs. Consumers must read the review body to determine what Claude reported.
+A successful publication with null counters does not establish a clean review. A reused review retains its original body and quality schema, including older
+schema-1 quality metadata. A rollout fallback can prove a clean review only when the entire
+authenticated free-form body is the no-issues sentence.
+
+### Structured review canonicalization
+
+Gemini (from `v1.46`) and Claude (`v1.46` through `v1.90`) use the shared canonicalizer exactly once:
 
 ```yaml
 uses: $/.github/actions/canonicalize-review
@@ -956,7 +976,7 @@ ready result unavailable. `unchanged_since_previous` is true only in `unchanged`
 
 | Mode | Artifacts and selection | Reviewer/checkpoint behavior |
 | --- | --- | --- |
-| `full` | `diff-ready=true`; the unrestricted local `merge-base..captured-head` full diff and local manifest exist; delta is absent. This covers a first review, an unusable/non-ancestor previous SHA, an empty delta whose full hash changed, an incremental preparation/argv failure, or a head whose final tree equals the merge-base tree. The last case has an exact zero-byte full diff and `files: []`. | Claude and Gemini read the full diff. OpenCode always reads the sealed full diff. A model result can advance only after the ordinary output, head, and generation gates. An authenticated empty full scope can produce only a clean canonical result because no changed anchor can validate. |
+| `full` | `diff-ready=true`; the unrestricted local `merge-base..captured-head` full diff and local manifest exist; delta is absent. This covers a first review, an unusable/non-ancestor previous SHA, an empty delta whose full hash changed, an incremental preparation/argv failure, or a head whose final tree equals the merge-base tree. The last case has an exact zero-byte full diff and `files: []`. | Claude and Gemini read the full diff. OpenCode always reads the sealed full diff. A model result can advance only after the ordinary output, head, and generation gates. For structured reviews, an empty full scope has no changed anchor that can validate. |
 | `delta` | `diff-ready=true`; full diff, non-empty ancestor-to-head delta, and manifest all exist. The previous successful SHA is an available ancestor, and the delta is restricted to paths present in the immutable final full-range manifest. | Claude and Gemini read the delta as their exclusive changed set. OpenCode still reads the full diff. The stored hash is always the full-diff hash. |
 | `unchanged` | `diff-ready=true`; full diff and manifest exist, delta is absent, and the full-diff hash equals the validated previous full hash. | No model runs. The prior non-empty body is preserved, and the successful head/hash may advance only when authenticated prior success, exact hash equality, current-head, and run-generation checks all pass. |
 | `unavailable` | `diff-ready=false`; the mode is `unavailable`, the full hash is empty, and staged full/delta/manifest outputs are removed. | No model runs and no `Reviewed` checkpoint advances. A latest-head failure/stale record may be written only through the normal head/generation gate; a head that changed during preparation causes the later head gate to reject comment mutation. |
@@ -998,12 +1018,12 @@ modes, symlink targets, submodule pointers, and rename metadata remain part of t
 
 ### Changed-anchor contract
 
-All three reviewers are instructed that every new finding needs a changed path-and-line anchor.
+For structured reviews, every new finding needs a changed path-and-line anchor.
 Unchanged surrounding code is supporting evidence only after a concrete causal explanation from
 that anchor. A real current line without PR causality is insufficient; a disproven prior claim is
 `Retracted`, while `Resolved` requires a code change.
 
-Claude and Gemini enforce this as a prompt contract over their exclusive prepared artifact.
+Gemini and pre-v1.91 Claude reviews enforce this as a prompt contract over their exclusive prepared artifact.
 The Claude command and review model steps use `anthropics/claude-code-action` v1.0.204 at the
 immutable commit `6bcfb8263aca9b0eab0aba20d96dddd74de2875f`. Moving major tags are not accepted:
 the release gate for v1.45.3 and later requires both exact action references so an upstream CLI
@@ -1260,6 +1280,9 @@ remains a semantic review requirement.
 
 ### Candidate and carryover grammar
 
+The structured candidate and carryover rules apply to Gemini and to Claude through v1.90.
+Claude v1.91+ follows [Claude free-form reviews](#claude-free-form-reviews-v191).
+
 A Claude or Gemini candidate is one bounded UTF-8 document with exactly one `### New findings`
 section. Its body is exactly `None` or one or more `####` blocks. A new block uses
 `#### [SEVERITY] title`, where `SEVERITY` is exactly `CRITICAL`, `HIGH`, or `MEDIUM`, and contains
@@ -1315,6 +1338,9 @@ rather than a separate input. It still binds carryover by exact heading text, so
 matched on the identifier the heading carries.
 
 ### Hard checkpoints and soft finding filters
+
+The finding filters in this section describe structured reviews. Claude v1.91+ checks the
+candidate file and publication envelope and carries the model's Markdown through to publication.
 
 The canonicalizer fails the whole document for exactly these hard reasons: `candidate_missing`,
 `invalid_utf8`, `candidate_oversize`, `ambiguous_document`, `scope_invalid`, and
@@ -1488,7 +1514,7 @@ action step can return during preparation without running Claude. Such a skip is
 `not_performed`, never a successful review. An action failure with no conclusion remains
 conservatively counted as one attempted session; it is not evidence for a zero-call refund.
 The same value appears in the trusted `- Execution:` metadata line, so a reused success cannot be
-presented as a new model review. `quality_schema` is always `1`. On full or delta
+presented as a new model review. For structured reviews, `quality_schema` is `1`. On full or delta
 success the counts are non-negative safe integers and the maximum is `none`, `MEDIUM`, `HIGH`, or
 `CRITICAL`. A first schema-3 failure has all four count/severity values `null`. A stale failure that
 preserves a prior schema-3 success also preserves that success's four values with its body, head,
@@ -1501,17 +1527,16 @@ Both schema contracts require the visible `- Run:` line to be the exact URL-only
 `${{ github.server_url }}/${{ github.repository }}/actions/runs/<state.run_id>`; malformed,
 foreign-repository, or mismatched-run URLs are not state. Free-form review prose is untrusted
 presentation/comparison data only: reserved header, marker, state, and status lines are
-sanitized from model output and are constructed by the workflow, never treated as model
-authority.
+interpreted only in the workflow-owned envelope. The Claude v1.91+ body may quote such lines.
 
 A v2 Claude/Gemini comment may be reused only as the exact in-place display target. Its state,
 body, previous SHA, full hash, finding IDs, validation text, and quality counters supply no v3
-authority or re-review context. The first v3 run is therefore forced to full mode, assigns the
-first workflow-owned IDs, establishes canonical quality counters, and replaces that display
-envelope in place. OpenCode continues its v2 collection and publication path; its historical
+authority or re-review context. The first v3 run uses full mode and replaces the display
+envelope in place. Structured reviews also assign the first workflow-owned IDs and establish
+quality counters. OpenCode continues its v2 collection and publication path; its historical
 unstructured comments remain ignored.
 
-A successful `full` or `delta` checkpoint requires a prepared covered input, a successful model
+A successful structured `full` or `delta` checkpoint requires a prepared covered input, a successful model
 step, a document-valid canonicalizer result, canonical publication content, and a valid current
 write gate. The workflow reads only `claude-review-canonical.md` or
 `gemini-review-canonical.md` for successful Claude/Gemini publication; it never reads the raw
@@ -1519,7 +1544,7 @@ candidate in the upsert step. A successful `unchanged` checkpoint instead requir
 hash to match an authenticated prior success and preserves its non-empty canonical body and quality
 counters while skipping both provider and canonicalizer.
 
-Every successful Claude/Gemini comment contains the exact workflow-owned line
+Every successful Claude/Gemini comment with schema-1 quality counters contains the exact workflow-owned line
 `- Validation: accepted=N; filtered=N; normalized=N; filtered_max=LEVEL`. `N` values come from the
 schema-3 state and `LEVEL` is `none`, `MEDIUM`, `HIGH`, or `CRITICAL`; the visible line is not parsed
 back as authority. When no actionable block is accepted—including when every submitted block was
@@ -2088,7 +2113,7 @@ upgrade. A dismissed ID is never listed in the handoff's `remaining_finding_ids`
 finalized after the dismissal records its remaining IDs without it; a ledger whose handoff
 violates this fails closed with `handoff_mismatch`. Rounds finalized before the dismissal keep
 their historical lists. The action exposes the snapshot as the comma-separated `dismissed-finding-ids` output, which the
-Claude and Gemini workflows hand to the shared canonicalizer so the next round cannot carry the
+Gemini and pre-v1.91 Claude workflows hand to the shared canonicalizer so the next round cannot carry the
 finding over or re-emit it (see [Candidate and carryover grammar](#candidate-and-carryover-grammar)).
 The bot comment lists each dismissal as `- Dismissed findings:` with a link to the comment and
 documents the grammar in its closing guidance.
