@@ -464,6 +464,14 @@ def test_review_policy_jobs_do_not_drop_pull_request_read_permission():
         assert pull_request_permission in {"inherited", "read"}
 
 
+def test_claude_freeform_pilot_rejects_other_callers_before_checkout():
+    jobs = REVIEW_WORKFLOWS["claude-code-review"]["jobs"]
+    guard = jobs["check-enabled"]["steps"][0]
+    assert guard["if"] == "github.repository != 'jhw7500/automation'"
+    assert subprocess.run(["bash", "-c", guard["run"]], capture_output=True).returncode == 1
+    assert jobs["claude-review"]["needs"] == "check-enabled"
+
+
 def test_claude_review_gate_has_only_required_read_permissions():
     check_job = REVIEW_WORKFLOWS["claude-code-review"]["jobs"]["check-enabled"]
 

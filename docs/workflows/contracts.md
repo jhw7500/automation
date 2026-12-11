@@ -887,6 +887,15 @@ dependency without that inventory; the historical `v1.44` inventory remains unch
 
 ### Claude free-form reviews (v1.91+)
 
+The v1.91 candidate is under evaluation on one PR in `jhw7500/automation`. Its local
+self-review caller runs the PR revision. The candidate rejects calls from other repositories
+before checkout. Consumers keep their v1.90 pins. The pilot ends after a maintainer reads
+the authenticated sticky review for that PR head and records actionable findings, repeated
+findings and false alarms separately. A reused body is one observation. If no finding is
+published, the pilot provides no evidence on finding readability or repetition. Close the
+pilot PR after collecting the observation. Publishing a tag or adopting a fleet release
+requires a separate decision under issue #253.
+
 Claude reads the prepared full or delta diff and can search the checkout with Grep and Glob.
 It writes a Markdown review to `claude-review.md`, describing bugs or regressions, their
 triggers and impact. A review with no actionable findings uses the sentence `No issues found.`.

@@ -7944,7 +7944,7 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
     ".github/workflows/claude.yml": "c8edbbc7e2cf9dc22b12c2d8fc2dcddd4c7c5ebc375415334967ed360f126655",
-    ".github/workflows/claude-code-review.yml": "b66f80ca762a85fb6285e0924922e0eb8421785d9322c00234ec2b54497bd014",
+    ".github/workflows/claude-code-review.yml": "b095ef5b7723b325d8aa2e73b32b03a3589ad150a18831c31ee2e3c25d4eaaaa",
     ".github/workflows/opencode-auto-review.yml": "e33c0340d1a209ae26df17c456b8c2dc87e6c97a2253ccc1e72de378b075525f",
     ".github/actions/recover-opencode-review/evidence.py": "67c0f7592cdcab3562434f66ce5335dcd90d93fd45750e51c52f4888b167b571",
     ".github/actions/recover-opencode-review/replay.js": "07cff58938e8803cd98c2f5b80840d14d7209378e680d17209536f2a14882aff",
@@ -7957,7 +7957,7 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
     ".github/workflows/claude.yml": "a411924c1aa2628c41dd5fe4a479947e7215308e638853ec4c25764617f27f9c",
-    ".github/workflows/claude-code-review.yml": "d875d0aa80e20b80123fd4c513b746f0d870677bf07b04277031b8639523eb20",
+    ".github/workflows/claude-code-review.yml": "627f710401b2937e168906fe0b19205dc4b65fd5102f82ae14b216e403b8189e",
     ".github/workflows/opencode-auto-review.yml": "88b16f0573edbd40265fc521476f23a4b5632a01d7fb4f0428035620b8591b61",
     ".github/actions/recover-opencode-review/evidence.py": "07228f1a945f1223aafa57f762d8f684d9a9a86ec637d056c214a567133867b8",
 }

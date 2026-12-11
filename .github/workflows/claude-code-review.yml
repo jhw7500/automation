@@ -80,6 +80,12 @@ jobs:
       policy_head: ${{ steps.review_policy.outputs.head-sha }}
       model: ${{ steps.model.outputs.model }}
     steps:
+      - name: Restrict the free-form pilot to the automation repository
+        if: github.repository != 'jhw7500/automation'
+        run: |
+          echo 'This Claude review candidate is limited to jhw7500/automation.' >&2
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
