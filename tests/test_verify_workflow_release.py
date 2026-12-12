@@ -28,6 +28,7 @@ from release_fixture_helpers import (
     HISTORICAL_REVIEW_WORKFLOWS,
     V145_REVIEW_FIXTURE_ROOT,
     V189_RELEASE_COMMIT,
+    V190_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -40,6 +41,7 @@ from release_fixture_helpers import (
     restore_pre_v178_claude_rollout_fallback,
     restore_pre_v188_review_diagnostics,
     restore_pre_v187_commit_audit,
+    restore_pre_v191_claude_freeform,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -795,6 +797,15 @@ def test_commit_audit_summary_release_boundary():
         assert supports(ref), ref
 
 
+def test_claude_freeform_review_release_boundary():
+    supports = release_inventory.release_supports_claude_freeform_review
+    assert release_inventory.CLAUDE_FREEFORM_REVIEW_RELEASE == (1, 91)
+    for ref in ("v1.89", "v1.90", "v1.90.0", "v1.90.1", "v1.90.99"):
+        assert not supports(ref), ref
+    for ref in ("v1.91", "v1.91.0", "v1.91.1", "v1.92"):
+        assert supports(ref), ref
+
+
 def test_v187_immutable_candidate_remains_accepted_after_v188_diagnostics():
     assert release_verifier.verify_commit_content(ROOT, "v1.87", V187_COMMIT) == V187_COMMIT
 
@@ -838,6 +849,26 @@ def test_restore_pre_v189_uses_published_v188_bytes_and_preserves_mutations(tmp_
     target.write_bytes((ROOT / relative).read_bytes() + b"\n# deliberate fixture mutation\n")
     release_fixture_helpers.restore_pre_v189_commit_audit_summary(repo)
     assert target.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+
+def test_restore_pre_v191_uses_published_v190_bytes_and_preserves_mutations(tmp_path):
+    paths = release_fixture_helpers.PRE_V191_CLAUDE_FREEFORM_FILES
+    repo = tmp_path / "claude-freeform-release"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V190_RELEASE_COMMIT)
+    for relative in paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+
+    restore_pre_v191_claude_freeform(repo)
+
+    for relative in paths:
+        assert (repo / relative).read_bytes() == published.read_file(relative)
+
+    mutated = repo / paths[0]
+    mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
+    restore_pre_v191_claude_freeform(repo)
+    assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
 
 
 def test_fleet_ci_exercises_commit_audit_on_python_310():
@@ -992,8 +1023,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v190_release_repo(tmp_path):
-    repo = tmp_path / "v190-release"
+def v191_release_repo(tmp_path):
+    repo = tmp_path / "v191-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1009,6 +1040,13 @@ def v190_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.91 Claude freeform review candidate")
+
+
+@pytest.fixture
+def v190_release_repo(v191_release_repo):
+    repo, _ = v191_release_repo
+    restore_pre_v191_claude_freeform(repo)
     return repo, commit(repo, "v1.90 workflow candidate")
 
 
@@ -1057,6 +1095,25 @@ def test_v190_candidate_and_published_v189_bytes_are_mutually_exclusive(
     )
     with pytest.raises(ReleaseVerificationError):
         release_verifier.verify_commit_content(ROOT, "v1.90", V189_RELEASE_COMMIT)
+
+
+def test_v191_candidate_and_published_v190_bytes_are_mutually_exclusive(
+    v191_release_repo, v190_release_repo,
+):
+    current_repo, current = v191_release_repo
+    assert release_verifier.verify_commit_content(current_repo, "v1.91", current) == current
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(current_repo, "v1.90", current)
+
+    historical_repo, historical = v190_release_repo
+    assert release_verifier.verify_commit_content(historical_repo, "v1.90", historical) == historical
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(historical_repo, "v1.91", historical)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.90", V190_RELEASE_COMMIT)
+        == V190_RELEASE_COMMIT
+    )
 
 
 def test_v190_rejects_unsealed_check_workflow_enabled_action(v190_release_repo):

@@ -28,10 +28,34 @@ PRE_V178_FILES = (
 
 
 V189_RELEASE_COMMIT = "ac73b3308e29ef80d9cb01a92da376732978ba6c"
+V190_RELEASE_COMMIT = "5c522fcdf560e637614203b3faae11d24c67d3a3"
+PRE_V191_CLAUDE_FREEFORM_FILES = (
+    ".github/actions/claude-rollout-fallback/contract.py",
+    "scripts/verify_claude_rollout_fallback.py",
+    ".github/workflows/claude-code-review.yml",
+)
+
+
+def restore_pre_v191_claude_freeform(repo: Path) -> None:
+    """Restore authenticated v1.90 Claude review bytes over copied current bytes."""
+    from scripts.verify_workflow_release import V190_RELEASE_SHA256, VerifiedCommitTree
+
+    root = Path(__file__).resolve().parents[1]
+    tree = None
+    for relative in PRE_V191_CLAUDE_FREEFORM_FILES:
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V190_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V190_RELEASE_SHA256[relative]
+        path.write_bytes(original)
 
 
 def restore_pre_v190_release(repo: Path) -> None:
     """Restore the v1.89 gate references, OpenCode model, and recovery helpers."""
+    restore_pre_v191_claude_freeform(repo)
     from scripts.verify_workflow_release import (
         CHECK_WORKFLOW_ENABLED_ACTION,
         CHECK_WORKFLOW_ENABLED_WORKFLOWS,

@@ -414,10 +414,13 @@ def exact_evidence(verifier, exact_rollout_fixture, monkeypatch):
             "- Status: success\n"
             f"- Execution: {state['review_execution']}\n"
             f"- Run: https://github.com/{request.repository}/actions/runs/{state['run_id']}\n"
-            f"- Reviewed: {state['successful_head']}\n"
-            f"- Validation: accepted={state['accepted_count']}; filtered={state['filtered_count']}; "
-            f"normalized={state['normalized_count']}; filtered_max={state['filtered_max_severity']}"
+            f"- Reviewed: {state['successful_head']}"
         )
+        if state["quality_schema"] == 1:
+            metadata += (
+                f"\n- Validation: accepted={state['accepted_count']}; filtered={state['filtered_count']}; "
+                f"normalized={state['normalized_count']}; filtered_max={state['filtered_max_severity']}"
+            )
         return (
             "## Claude Code Review (latest)\n"
             "<!-- automation:claude-code-review:v3 -->\n"
@@ -483,6 +486,23 @@ def test_exact_chain_emits_effective_clean_receipt(verifier, exact_evidence):
     assert receipt["fallback"]["driver_commit"] == receipt["verifier_commit"] == f.driver
     assert receipt["verifier_commit"] != receipt["release_commit"] == f.bundle.commit
     assert receipt["effective_status"] == "CLEAN"
+
+
+@pytest.mark.parametrize(("review", "clean"), [
+    ("No issues found.\n", True),
+    ("No issues found.\n\nBut an invalid setting can stop startup.", False),
+    ("A setting is ignored.", False),
+])
+def test_freeform_fallback_proves_clean_only_from_complete_review(verifier, exact_evidence, review, clean):
+    f = exact_evidence
+    f.state.update(quality_schema=2, accepted_count=None, filtered_count=None,
+                   normalized_count=None, filtered_max_severity=None)
+    f.canonical["body"] = f.state_body(review)
+    if clean:
+        assert verifier.verify(f.request, f.provider)["effective_status"] == "CLEAN"
+    else:
+        with pytest.raises(verifier.VerificationError, match="fallback_evidence_invalid"):
+            verifier.verify(f.request, f.provider)
 
 
 def test_exact_chain_accepts_the_review_outcome_notice_and_step(verifier, exact_evidence):

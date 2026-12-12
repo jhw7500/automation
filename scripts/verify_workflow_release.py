@@ -71,6 +71,7 @@ from scripts.workflow_release_inventory import (
     release_supports_opencode_dismissal_coverage,
     release_supports_claude_caller_pin_diagnostics,
     release_supports_check_workflow_enabled,
+    release_supports_claude_freeform_review,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -6407,6 +6408,8 @@ def _verify_review_invocation_budget(
                       _load_release_yaml(payload, reject_duplicate_keys=True))
             _fallback_parsed_seal(relative, parsed, ref)
             expected = EXPECTED_CLAUDE_FALLBACK_SHA256[relative]
+            if not release_supports_claude_freeform_review(ref):
+                expected = V190_RELEASE_SHA256.get(relative, expected)
             if not release_supports_check_workflow_enabled(ref):
                 expected = V189_RELEASE_SHA256.get(relative, expected)
             if (
@@ -6619,6 +6622,10 @@ def expected_review_actions(ref: str, workflow: str) -> list[str]:
     if (
         release_supports_canonicalize_review(ref)
         and workflow in CANONICALIZE_REVIEW_WORKFLOWS
+        and not (
+            workflow == "claude-code-review.yml"
+            and release_supports_claude_freeform_review(ref)
+        )
     ):
         actions.append(CANONICALIZE_REVIEW_ACTION)
     if release_supports_review_invocation_budget(ref):
@@ -7932,12 +7939,12 @@ def _verify_opencode_recovery(tree: VerifiedCommitTree, ref: str) -> None:
 # Parsed seals retain the policy statements, and raw seals authenticate exact bytes.
 EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/claude-rollout-fallback/action.yml": "ee4b8e6b88ebfc1d0691e032da93b03ba8268fac1bd9377a26554d8200621c0a",
-    ".github/actions/claude-rollout-fallback/contract.py": "ae39e0f9c0a1faa6831559c93150fca7f768fbaa0257aade70f045abd0eafff6",
-    "scripts/verify_claude_rollout_fallback.py": "91b986a63ec0ab97d072b9b7a906b2191d6a4de4adae8025fc5d4855fab883f5",
+    ".github/actions/claude-rollout-fallback/contract.py": "609e2002d7efbef681972bf0ac1a5df3e4c34847c259f496756b83ea7f22781b",
+    "scripts/verify_claude_rollout_fallback.py": "9cbd45ae589006f4264aee148a7b6cfd3abd4d539fe270e18b5e581f0238d702",
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
     ".github/workflows/claude.yml": "c8edbbc7e2cf9dc22b12c2d8fc2dcddd4c7c5ebc375415334967ed360f126655",
-    ".github/workflows/claude-code-review.yml": "0c7f93fa1c3567e23ae167234ff01807d777feadcf3330fa946820e7f295bc77",
+    ".github/workflows/claude-code-review.yml": "6fcee7712c7fd2bb29b6b8fba7764ac7f9c5f58998e1d63daa1d88362cc91a22",
     ".github/workflows/opencode-auto-review.yml": "e33c0340d1a209ae26df17c456b8c2dc87e6c97a2253ccc1e72de378b075525f",
     ".github/actions/recover-opencode-review/evidence.py": "67c0f7592cdcab3562434f66ce5335dcd90d93fd45750e51c52f4888b167b571",
     ".github/actions/recover-opencode-review/replay.js": "07cff58938e8803cd98c2f5b80840d14d7209378e680d17209536f2a14882aff",
@@ -7945,14 +7952,24 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
 }
 EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/claude-rollout-fallback/action.yml": "fa6b723778608c90683a9cd49bd64229b4f1bc5ad10845978be51e605f6ef894",
-    ".github/actions/claude-rollout-fallback/contract.py": "b2b1c32742bab2642b24ff6e20fd9525432610721ce4e55b501c8255aa09a121",
-    "scripts/verify_claude_rollout_fallback.py": "76d20b6674e4323c4971b0c27cbbac35c0641e363856d022fdbcb43ac71ce2f2",
+    ".github/actions/claude-rollout-fallback/contract.py": "13d932aed189fafbd1d7eb54f281d77fb62ec337a3f7ec939d58f98cd99a5944",
+    "scripts/verify_claude_rollout_fallback.py": "60837d9e8d410fa7482f3468f49bdfaa4deba8763978faa02d0481ecae1daf9e",
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
     ".github/workflows/claude.yml": "a411924c1aa2628c41dd5fe4a479947e7215308e638853ec4c25764617f27f9c",
-    ".github/workflows/claude-code-review.yml": "9b550e6c19b3632ab2cf0e7e6e3dca847113a265530466930d32baa02b57f2af",
+    ".github/workflows/claude-code-review.yml": "c296252253db92e588696e2fe682ee609116b1a9e091ccafe377ea17f229b656",
     ".github/workflows/opencode-auto-review.yml": "88b16f0573edbd40265fc521476f23a4b5632a01d7fb4f0428035620b8591b61",
     ".github/actions/recover-opencode-review/evidence.py": "07228f1a945f1223aafa57f762d8f684d9a9a86ec637d056c214a567133867b8",
+}
+V190_RELEASE_SHA256 = {
+    ".github/actions/claude-rollout-fallback/contract.py": "ae39e0f9c0a1faa6831559c93150fca7f768fbaa0257aade70f045abd0eafff6",
+    "scripts/verify_claude_rollout_fallback.py": "91b986a63ec0ab97d072b9b7a906b2191d6a4de4adae8025fc5d4855fab883f5",
+    ".github/workflows/claude-code-review.yml": "0c7f93fa1c3567e23ae167234ff01807d777feadcf3330fa946820e7f295bc77",
+}
+V190_RELEASE_PARSED_SHA256 = {
+    ".github/actions/claude-rollout-fallback/contract.py": "b2b1c32742bab2642b24ff6e20fd9525432610721ce4e55b501c8255aa09a121",
+    "scripts/verify_claude_rollout_fallback.py": "76d20b6674e4323c4971b0c27cbbac35c0641e363856d022fdbcb43ac71ce2f2",
+    ".github/workflows/claude-code-review.yml": "9b550e6c19b3632ab2cf0e7e6e3dca847113a265530466930d32baa02b57f2af",
 }
 V189_RELEASE_SHA256 = {
     ".github/workflows/claude.yml": "914229686af627e5404bb730e376b18a9db7c4bbb4a707e385a0a6ce3473c82a",
@@ -8139,6 +8156,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_claude_freeform_review(ref):
+        expected = V190_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_check_workflow_enabled(ref):
         expected = V189_RELEASE_PARSED_SHA256.get(relative, expected)
     if (
@@ -8403,7 +8422,7 @@ def require_budget_schema_two(root: Path, ref: str = "v1.78.1") -> None:
         raise ReleaseVerificationError("Claude fallback budget schema-2 contract differs") from None
 
 
-def require_request_and_receipt_contracts(root: Path) -> None:
+def require_request_and_receipt_contracts(root: Path, ref: str = "v1.78.1") -> None:
     contract_path = ".github/actions/claude-rollout-fallback/contract.py"
     receipt_path = "scripts/verify_claude_rollout_fallback.py"
     try:
@@ -8431,7 +8450,7 @@ def require_request_and_receipt_contracts(root: Path) -> None:
             'raise ContractError("provider_entered")',
             'raise ContractError("comment_horizon_exceeded")',
             'stat.S_IMODE(info.st_mode) != 0o600')
-        _fallback_parsed_seal(contract_path, module)
+        _fallback_parsed_seal(contract_path, module, ref)
         receipt = (root / receipt_path).read_text(encoding="utf-8")
         receipt_module = ast.parse(receipt)
         receipt_constants = {
@@ -8463,7 +8482,7 @@ def require_request_and_receipt_contracts(root: Path) -> None:
             'require_required_checks_clean(evidence.required_checks(request.expected_head))',
             'raise VerificationError("required_check_failed")',
             'return build_receipt(request, fleet, automatic, fallback, driver)')
-        _fallback_parsed_seal(receipt_path, receipt_module)
+        _fallback_parsed_seal(receipt_path, receipt_module, ref)
     except (OSError, SyntaxError, TypeError, ValueError):
         raise ReleaseVerificationError("Claude fallback request/receipt contract differs") from None
 
@@ -8481,11 +8500,13 @@ def verify_claude_rollout_fallback_contract(
         require_claude_fallback_routes(router, ref)
         require_claude_fallback_inputs(review, ref)
         require_budget_schema_two(root, ref)
-        require_request_and_receipt_contracts(root)
+        require_request_and_receipt_contracts(root, ref)
         for relative in (".github/actions/claude-rollout-fallback/action.yml",
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_claude_freeform_review(ref):
+                expected = V190_RELEASE_SHA256.get(relative, expected)
             if not release_supports_check_workflow_enabled(ref):
                 expected = V189_RELEASE_SHA256.get(relative, expected)
             if (

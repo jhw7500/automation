@@ -767,14 +767,18 @@ def _require_canonical_success_document(
     body = canonical.get("body")
     if not isinstance(body, str):
         raise ValueError
-    metadata = "\n".join((
+    metadata_lines = [
         "- Status: success",
         "- Execution: performed",
         f"- Run: https://github.com/{request.repository}/actions/runs/{state['run_id']}",
         f"- Reviewed: {state['successful_head']}",
-        f"- Validation: accepted={state['accepted_count']}; filtered={state['filtered_count']}; "
-        f"normalized={state['normalized_count']}; filtered_max={state['filtered_max_severity']}",
-    ))
+    ]
+    if state["quality_schema"] == 1:
+        metadata_lines.append(
+            f"- Validation: accepted={state['accepted_count']}; filtered={state['filtered_count']}; "
+            f"normalized={state['normalized_count']}; filtered_max={state['filtered_max_severity']}"
+        )
+    metadata = "\n".join(metadata_lines)
     prefix = (
         f"{contract.AUTOMATIC_HEADER}\n{contract.AUTOMATIC_MARKER}\n"
         f"<!-- automation-state:{raw.decode('utf-8', 'strict')} -->\n\n{metadata}\n\n"
@@ -782,6 +786,10 @@ def _require_canonical_success_document(
     if not body.startswith(prefix):
         raise ValueError
     document = body[len(prefix):]
+    if state["quality_schema"] == 2:
+        if document not in {"No issues found.", "No issues found.\n", "No issues found.\r\n"}:
+            raise ValueError
+        return
     sections = canonicalizer._parse_document(document)
     new = [canonicalizer._parse_prior_active(block, "claude")
            for block in sections["New findings"]]
@@ -861,14 +869,19 @@ def verify_fallback_success(request: VerificationRequest, evidence: EvidenceProv
         if (canonical.get("id") != automatic["canonical_comment_id"]
                 or any(type(state.get(key)) is not int for key in ("schema", "quality_schema", "pr", "run_id", "run_attempt"))
                 or set(state) != (contract.FAILURE_STATE_KEYS - {"failure_reason"}) | {"route"}
-                or state.get("schema") != 3 or state.get("quality_schema") != 1
+                or state.get("schema") != 3 or state.get("quality_schema") not in (1, 2)
                 or state.get("reviewer") != "claude" or state.get("pr") != request.pr
                 or state.get("run_id") != entry.run_id or state.get("run_attempt") != entry.run_attempt
                 or state.get("attempt_head") != request.expected_head or state.get("successful_head") != request.expected_head
                 or state.get("attempt_status") != "success" or state.get("review_execution") != "performed"
                 or state.get("diff_mode") != "full" or state.get("full_diff_sha256") != parsed.managed_diff_sha256
-                or state.get("route") != route or state.get("filtered_max_severity") != "none"
-                or any(type(state.get(key)) is not int or state[key] != 0 for key in ("accepted_count", "filtered_count", "normalized_count"))):
+                or state.get("route") != route):
+            raise ValueError
+        counts = [state[key] for key in ("accepted_count", "filtered_count", "normalized_count")]
+        if state["quality_schema"] == 1:
+            if state["filtered_max_severity"] != "none" or any(type(n) is not int or n != 0 for n in counts):
+                raise ValueError
+        elif any(value is not None for value in (*counts, state["filtered_max_severity"])):
             raise ValueError
         _require_canonical_success_document(
             canonicalizer, contract, request, canonical, state, raw,

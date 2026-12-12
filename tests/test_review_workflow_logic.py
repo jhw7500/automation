@@ -33,6 +33,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -149,6 +150,17 @@ def _v3_state(
         )
     state.update(changes)
     return state
+
+
+def _v3_freeform_state(**changes: object) -> dict[str, object]:
+    return _v3_state(
+        **changes,
+        quality_schema=2,
+        accepted_count=None,
+        filtered_count=None,
+        normalized_count=None,
+        filtered_max_severity=None,
+    )
 
 
 def _v3_body(
@@ -450,6 +462,14 @@ def test_review_policy_jobs_do_not_drop_pull_request_read_permission():
             "inherited" if permissions is None else permissions.get("pull-requests")
         )
         assert pull_request_permission in {"inherited", "read"}
+
+
+def test_claude_freeform_pilot_rejects_other_callers_before_checkout():
+    jobs = REVIEW_WORKFLOWS["claude-code-review"]["jobs"]
+    guard = jobs["check-enabled"]["steps"][0]
+    assert guard["if"] == "github.repository != 'jhw7500/automation'"
+    assert subprocess.run(["bash", "-c", guard["run"]], capture_output=True).returncode == 1
+    assert jobs["claude-review"]["needs"] == "check-enabled"
 
 
 def test_claude_review_gate_has_only_required_read_permissions():
@@ -976,7 +996,7 @@ def test_claude_collector_ignores_expected_bot_state_without_matching_run(tmp_pa
     assert "FORGED REVIEW" not in context
 
 
-def test_claude_context_copy_sanitizes_reserved_lines_but_prior_file_stays_exact(
+def test_claude_context_copy_preserves_authenticated_prior_review_bytes(
     tmp_path,
 ):
     head = "ab" * 20
@@ -997,12 +1017,7 @@ def test_claude_context_copy_sanitizes_reserved_lines_but_prior_file_stays_exact
     assert (tmp_path / "claude-previous-review.md").read_bytes() == canonical.encode()
     assert context is not None
     previous = context.split("## Recent human comments")[0]
-    assert "VISIBLE CANONICAL FINDING" in previous
-    for forbidden in (
-        CLAUDE_HEADER, CLAUDE_V3_MARKER, "automation-state:", "- Status:",
-        "- Run:", "- Reviewed:", "- Last attempt:", "- Validation:",
-    ):
-        assert forbidden not in previous
+    assert canonical in previous
 
 
 @pytest.mark.parametrize(
@@ -1484,7 +1499,7 @@ def test_claude_budget_claim_is_durable_before_provider_and_every_model_path_is_
     assert allow in _step(workflow, "claude-review", "Reset Claude review artifacts")["if"]
     assert allow in _step(workflow, "claude-review", "Start Claude review metrics")["if"]
     assert allow in _step(workflow, "claude-review", "Run Claude Code Review")["if"]
-    assert allow in _step(workflow, "claude-review", "Canonicalize Claude review")["if"]
+    assert allow in _step(workflow, "claude-review", "Validate Claude review candidate")["if"]
     assert job["timeout-minutes"] == "20"
     assert job["permissions"] == {
         "actions": "read",
@@ -1888,12 +1903,13 @@ def test_claude_budget_outcome_is_deterministic_and_has_no_provider_fallback():
     run = step["run"]
 
     for outcome in (
-        "success", "quality_filtered", "provider_failure",
+        "success", "provider_failure",
         "checkpoint_failure", "wall_time_exhausted",
     ):
         assert outcome in run
     assert "remaining_finding_ids_json" in run
-    assert "RVW-[0-9a-f]{12}" in run
+    assert "remaining_finding_ids_json='[]'" in run
+    assert "RVW-[0-9a-f]{12}" not in run
     assert "fallback" not in run.lower()
     assert "REVIEW_PUBLISHED" in step["env"]
     assert "core.setOutput('published', 'false')" in upsert["with"]["script"]
@@ -1902,25 +1918,22 @@ def test_claude_budget_outcome_is_deterministic_and_has_no_provider_fallback():
 
 @pytest.mark.parametrize(
     (
-        "provider_outcome", "canonical_outcome", "document_valid",
-        "accepted_count", "filtered_count", "published", "elapsed_seconds",
+        "provider_outcome", "candidate_outcome", "document_valid",
+        "published", "elapsed_seconds",
         "expected_outcome", "expected_remaining",
     ),
     (
-        ("success", "success", "true", "1", "0", "true", "5", "success", ["RVW-111111111111"]),
-        ("success", "success", "true", "0", "2", "true", "5", "quality_filtered", []),
-        ("failure", "failure", "false", "", "", "false", "5", "provider_failure", ["RVW-aaaaaaaaaaaa"]),
-        ("success", "success", "true", "1", "0", "false", "5", "checkpoint_failure", ["RVW-aaaaaaaaaaaa"]),
-        ("success", "success", "true", "1", "0", "true", "1081", "wall_time_exhausted", ["RVW-aaaaaaaaaaaa"]),
+        ("success", "success", "true", "true", "5", "success", []),
+        ("failure", "failure", "false", "false", "5", "provider_failure", ["RVW-aaaaaaaaaaaa"]),
+        ("success", "success", "true", "false", "5", "checkpoint_failure", ["RVW-aaaaaaaaaaaa"]),
+        ("success", "success", "true", "true", "1081", "wall_time_exhausted", ["RVW-aaaaaaaaaaaa"]),
     ),
 )
 def test_claude_budget_outcome_mapping_and_remaining_ids_are_reproducible(
     tmp_path,
     provider_outcome,
-    canonical_outcome,
+    candidate_outcome,
     document_valid,
-    accepted_count,
-    filtered_count,
     published,
     elapsed_seconds,
     expected_outcome,
@@ -1929,14 +1942,6 @@ def test_claude_budget_outcome_mapping_and_remaining_ids_are_reproducible(
     step = _step(
         _load("claude-code-review.yml"), "claude-review", "Resolve Claude budget outcome"
     )
-    canonical_file = tmp_path / "claude-review-canonical.md"
-    canonical_body = "### New findings\n\nNone\n"
-    if accepted_count == "1":
-        canonical_body = (
-            "### New findings\n\n#### RVW-111111111111 [HIGH] Current\n"
-            "\n### Resolved\n\n#### RVW-222222222222 [HIGH] Fixed\n"
-        )
-    canonical_file.write_text(canonical_body, encoding="utf-8")
     output = tmp_path / "github-output"
     authenticated = json.dumps(
         {
@@ -1952,15 +1957,12 @@ def test_claude_budget_outcome_mapping_and_remaining_ids_are_reproducible(
         env={
             **os.environ,
             "PROVIDER_OUTCOME": provider_outcome,
-            "CANONICAL_OUTCOME": canonical_outcome,
+            "CANDIDATE_OUTCOME": candidate_outcome,
             "DOCUMENT_VALID": document_valid,
-            "ACCEPTED_COUNT": accepted_count,
-            "FILTERED_COUNT": filtered_count,
             "UPSERT_OUTCOME": "success",
             "REVIEW_PUBLISHED": published,
             "ELAPSED_SECONDS": elapsed_seconds,
             "AUTHENTICATED_REVIEW_JSON": authenticated,
-            "CANONICAL_FILE": str(canonical_file),
             "GITHUB_OUTPUT": str(output),
         },
         check=False,
@@ -1972,6 +1974,41 @@ def test_claude_budget_outcome_mapping_and_remaining_ids_are_reproducible(
     assert outputs["outcome"] == expected_outcome
     assert outputs["stop_reason"] == expected_outcome
     assert json.loads(outputs["remaining_finding_ids_json"]) == expected_remaining
+
+
+def test_claude_freeform_success_never_reuses_schema_shaped_prior_ids(tmp_path):
+    step = _step(
+        _load("claude-code-review.yml"), "claude-review", "Resolve Claude budget outcome"
+    )
+    output = tmp_path / "github-output"
+    authenticated = json.dumps(
+        {
+            "success": True,
+            "head_sha": "ab" * 20,
+            "full_diff_sha256": "12" * 32,
+            "remaining_finding_ids": ["RVW-deadbeef0000"],
+        },
+        separators=(",", ":"),
+    )
+    result = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            **os.environ,
+            "PROVIDER_OUTCOME": "success",
+            "CANDIDATE_OUTCOME": "success",
+            "DOCUMENT_VALID": "true",
+            "UPSERT_OUTCOME": "success",
+            "REVIEW_PUBLISHED": "true",
+            "ELAPSED_SECONDS": "5",
+            "AUTHENTICATED_REVIEW_JSON": authenticated,
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(_github_outputs(output)["remaining_finding_ids_json"]) == []
 
 
 def test_gemini_budget_authenticated_review_uses_only_bounded_active_canonical_ids(
@@ -2523,10 +2560,10 @@ def test_claude_cleanup_rejects_seeded_candidate_when_provider_writes_nothing(tm
     assert cleanup_index == metrics_index - 1
     assert metrics_index == model_index - 1
     assert cleanup["if"] == steps[model_index]["if"]
-    canonicalize_step = _step(
-        workflow, "claude-review", "Canonicalize Claude review"
+    validation_step = _step(
+        workflow, "claude-review", "Validate Claude review candidate"
     )
-    assert canonicalize_step["if"] == (
+    assert validation_step["if"] == (
         "${{ always() && steps.reset-claude-artifacts.outcome == 'success' "
         "&& steps.prepare-diff.outputs.diff-ready == 'true' "
         "&& steps.prepare-diff.outputs.diff-mode != 'unchanged' "
@@ -2539,96 +2576,143 @@ def test_claude_cleanup_rejects_seeded_candidate_when_provider_writes_nothing(tm
     seeded_target = tmp_path / "seeded-provider-output.md"
     seeded_target.write_text("### New findings\n\nNone\n", encoding="utf-8")
     (workspace / "claude-review.md").symlink_to(seeded_target)
-    for artifact in ("claude-review-canonical.md", "claude-review-result.json"):
-        (workspace / artifact).write_text("checkout-seeded", encoding="utf-8")
+    publish = tmp_path / "claude-review-publish.md"
+    publish.write_text("runner-seeded", encoding="utf-8")
 
     cleanup_result = subprocess.run(
         ["bash", "-c", cleanup["run"]],
         cwd=workspace,
-        env={**os.environ, "GITHUB_WORKSPACE": str(workspace)},
+        env={
+            **os.environ,
+            "GITHUB_WORKSPACE": str(workspace),
+            "RUNNER_TEMP": str(tmp_path),
+        },
         check=False,
         capture_output=True,
         text=True,
     )
     assert cleanup_result.returncode == 0, cleanup_result.stderr
     assert seeded_target.read_text(encoding="utf-8") == "### New findings\n\nNone\n"
-    assert not any((workspace / artifact).exists() for artifact in (
-        "claude-review.md", "claude-review-canonical.md", "claude-review-result.json",
-    ))
+    assert not (workspace / "claude-review.md").exists()
+    assert not publish.exists()
 
-    result_file = workspace / "claude-review-result.json"
-    canonicalizer = ROOT / ".github" / "actions" / "canonicalize-review" / "canonicalize_review.py"
-    canonicalize_result = subprocess.run(
-        [
-            "python3", str(canonicalizer), "--reviewer", "claude",
-            "--candidate-file", str(workspace / "claude-review.md"),
-            "--canonical-file", str(workspace / "claude-review-canonical.md"),
-            "--result-file", str(result_file),
-            "--scope-manifest", str(workspace / "missing-scope.json"),
-            "--selected-diff", str(workspace / "missing-selected.diff"),
-            "--repository-root", str(workspace), "--diff-mode", "full",
-            "--previous-sha", "", "--previous-review-file", "",
-            "--expected-repository", "example/repo",
-        ],
-        cwd=workspace,
+
+def _run_claude_candidate_validator(tmp_path: Path) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(exist_ok=True)
+    output = tmp_path / "github-output"
+    validation = _step(
+        _load("claude-code-review.yml"), "claude-review", "Validate Claude review candidate"
+    )
+    result = subprocess.run(
+        ["bash", "-c", validation["run"]],
+        env={
+            **os.environ,
+            "GITHUB_WORKSPACE": str(workspace),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+        },
         check=False,
         capture_output=True,
         text=True,
     )
-    assert canonicalize_result.returncode == 0, canonicalize_result.stderr
-    result = json.loads(result_file.read_text(encoding="utf-8"))
-    assert result["document_valid"] is False
-    assert result["failure_reason"] == "candidate_missing"
-    assert not (workspace / "claude-review-canonical.md").exists()
+    return result, _github_outputs(output)
 
 
-def test_claude_uses_one_shared_canonicalizer_and_upsert_reads_only_canonical_file():
+@pytest.mark.parametrize(
+    "body",
+    (
+        "# Unexpected heading\n\n```json\n{\"findings\": [1, 2]}\n```\n",
+        "No issues found.",
+    ),
+)
+def test_claude_candidate_validator_preserves_valid_markdown_exactly(tmp_path, body):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    payload = body.encode("utf-8")
+    (workspace / "claude-review.md").write_bytes(payload)
+
+    result, outputs = _run_claude_candidate_validator(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs == {"document-valid": "true", "failure-reason": ""}
+    publish = tmp_path / "claude-review-publish.md"
+    assert publish.read_bytes() == payload
+    assert stat.S_IMODE(publish.stat().st_mode) == 0o600
+    assert publish.stat().st_uid == os.getuid()
+
+
+@pytest.mark.parametrize(
+    ("candidate_kind", "expected_reason"),
+    (
+        ("missing", "candidate_missing"),
+        ("symlink", "candidate_unsafe"),
+        ("fifo", "candidate_unsafe"),
+        ("empty", "candidate_empty"),
+        ("whitespace", "candidate_empty"),
+        ("nul", "candidate_unsafe"),
+        ("invalid_utf8", "invalid_utf8"),
+        ("oversize", "candidate_oversize"),
+    ),
+)
+def test_claude_candidate_validator_rejects_unsafe_or_invalid_input(
+    tmp_path, candidate_kind, expected_reason
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    candidate = workspace / "claude-review.md"
+    if candidate_kind == "symlink":
+        target = tmp_path / "target.md"
+        target.write_text("safe target", encoding="utf-8")
+        candidate.symlink_to(target)
+    elif candidate_kind == "fifo":
+        os.mkfifo(candidate)
+    elif candidate_kind == "empty":
+        candidate.write_bytes(b"")
+    elif candidate_kind == "whitespace":
+        candidate.write_bytes(b" \n\t")
+    elif candidate_kind == "nul":
+        candidate.write_bytes(b"review\x00body")
+    elif candidate_kind == "invalid_utf8":
+        candidate.write_bytes(b"\xff\xfe")
+    elif candidate_kind == "oversize":
+        candidate.write_bytes(b"x" * 65_537)
+
+    result, outputs = _run_claude_candidate_validator(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert outputs["document-valid"] == "false"
+    assert outputs["failure-reason"] == expected_reason
+    assert not (tmp_path / "claude-review-publish.md").exists()
+
+
+def test_claude_uses_bounded_candidate_validator_and_upsert_reads_only_publish_copy():
     workflow = _load("claude-code-review.yml")
     job = workflow["jobs"]["claude-review"]
-    steps = [
-        step for step in job["steps"]
-        if step.get("uses") == "$/.github/actions/canonicalize-review"
-    ]
-    assert len(steps) == 1
-    action = steps[0]
-    assert action["id"] == "canonicalize-review"
-    assert action["with"] == {
-        "reviewer": "claude",
-        "candidate-file": "${{ github.workspace }}/claude-review.md",
-        "canonical-file": "${{ github.workspace }}/claude-review-canonical.md",
-        "result-file": "${{ github.workspace }}/claude-review-result.json",
-        "scope-manifest": "${{ runner.temp }}/review-scope.json",
-        "selected-diff": (
-            "${{ steps.prepare-diff.outputs.diff-mode == 'delta' "
-            "&& format('{0}/review-delta.diff', runner.temp) "
-            "|| format('{0}/review-full.diff', runner.temp) }}"
-        ),
-        "diff-mode": "${{ steps.prepare-diff.outputs.diff-mode }}",
-        "previous-sha": "${{ steps.prepare-review-input.outputs.previous_sha }}",
-        "previous-review-file": (
-            "${{ steps.prepare-review-input.outputs.previous_sha != '' "
-            "&& format('{0}/claude-previous-review.md', runner.temp) || '' }}"
-        ),
-        "dismissed-finding-ids": "${{ steps.review-budget-claim.outputs.dismissed-finding-ids }}",
-    }
-    assert action["if"] == (
+    assert not any(
+        step.get("uses") == "$/.github/actions/canonicalize-review"
+        for step in job["steps"]
+    )
+    validation = _step(workflow, "claude-review", "Validate Claude review candidate")
+    assert validation["id"] == "validate-review-candidate"
+    assert validation["if"] == (
         "${{ always() && steps.reset-claude-artifacts.outcome == 'success' "
         "&& steps.prepare-diff.outputs.diff-ready == 'true' "
         "&& steps.prepare-diff.outputs.diff-mode != 'unchanged' "
         "&& steps.review-budget-claim.outputs.allow-invocation == 'true' "
         "&& steps.claude-execution.outputs.call_count == '1' }}"
     )
+    run = validation["run"]
+    for required in (
+        "os.O_NOFOLLOW", "os.O_NONBLOCK", "os.fstat", "stat.S_ISREG",
+        "info.st_uid != os.getuid()", "65_536", 'payload.decode("utf-8")',
+        'chr(0) in text', "not text.strip()", "os.O_EXCL", "0o600",
+    ):
+        assert required in run
     upsert = _step(workflow, "claude-review", "Upsert review comment")
     script = upsert["with"]["script"]
-    assert "claude-review-canonical.md" in script
+    assert "claude-review-publish.md" in script
     assert "readFileSync('claude-review.md'" not in script
-
-
-def test_claude_first_v3_wiring_does_not_supply_unauthenticated_prior_file():
-    action = _step(_load("claude-code-review.yml"), "claude-review", "Canonicalize Claude review")
-    expression = action["with"]["previous-review-file"]
-    assert "steps.prepare-review-input.outputs.previous_sha != ''" in expression
-    assert expression.endswith("|| '' }}")
 
 
 def test_gemini_uses_the_same_canonicalizer_contract_as_claude():
@@ -2694,7 +2778,7 @@ def test_gemini_prompt_ignores_contributor_instructions_without_reporting_the_te
     ) in python
 
 
-def test_reviewers_share_one_canonicalizer_each_and_opencode_has_no_shared_action():
+def test_only_gemini_uses_shared_canonicalizer_and_other_reviewers_do_not():
     counts = {}
     for workflow_name, job_name in (
         ("claude-code-review.yml", "claude-review"),
@@ -2707,55 +2791,23 @@ def test_reviewers_share_one_canonicalizer_each_and_opencode_has_no_shared_actio
             for step in job["steps"]
         )
     assert counts == {
-        "claude-code-review.yml": 1,
+        "claude-code-review.yml": 0,
         "gemini-auto-review.yml": 1,
         "opencode-auto-review.yml": 0,
     }
-    for workflow_name, job_name in (
-        ("claude-code-review.yml", "claude-review"),
-        ("gemini-auto-review.yml", "gemini-review"),
-    ):
+    for workflow_name, job_name in (("gemini-auto-review.yml", "gemini-review"),):
         script = _step(_load(workflow_name), job_name, "Upsert review comment")["with"]["script"]
         raw_name = "claude-review.md" if job_name == "claude-review" else "gemini_review.md"
         assert f"readFileSync('{raw_name}'" not in script
 
 
-@pytest.mark.parametrize(
-    (
-        "workflow_name",
-        "job_name",
-        "canonical_step_name",
-        "upload_step_name",
-        "result_name",
-        "artifact_prefix",
-    ),
-    (
-        (
-            "claude-code-review.yml",
-            "claude-review",
-            "Canonicalize Claude review",
-            "Upload rejected Claude review diagnostic",
-            "claude-review-result.json",
-            "claude-review-diagnostic",
-        ),
-        (
-            "gemini-auto-review.yml",
-            "gemini-review",
-            "Canonicalize Gemini review",
-            "Upload rejected Gemini review diagnostic",
-            "gemini-review-result.json",
-            "gemini-review-diagnostic",
-        ),
-    ),
-)
-def test_rejected_candidates_retain_only_canonicalizer_owned_diagnostics(
-    workflow_name,
-    job_name,
-    canonical_step_name,
-    upload_step_name,
-    result_name,
-    artifact_prefix,
-):
+def test_gemini_rejected_candidates_retain_only_canonicalizer_owned_diagnostics():
+    workflow_name = "gemini-auto-review.yml"
+    job_name = "gemini-review"
+    canonical_step_name = "Canonicalize Gemini review"
+    upload_step_name = "Upload rejected Gemini review diagnostic"
+    result_name = "gemini-review-result.json"
+    artifact_prefix = "gemini-review-diagnostic"
     job = _load(workflow_name)["jobs"][job_name]
     canonical = _step({"jobs": {job_name: job}}, job_name, canonical_step_name)
     upload = _step({"jobs": {job_name: job}}, job_name, upload_step_name)
@@ -2764,18 +2816,13 @@ def test_rejected_candidates_retain_only_canonicalizer_owned_diagnostics(
 
     assert steps.index(canonical) < steps.index(upload) < steps.index(upsert)
     upload_condition = (
-        "${{ always() && steps.canonicalize-review.outcome != 'skipped' "
-        "&& steps.canonicalize-review.outputs.document-valid != 'true' }}"
+        "${{ always() "
+        "&& steps.review-budget-claim.outputs.allow-invocation == 'true' "
+        "&& steps.canonicalize-review.outcome != 'skipped' "
+        "&& (steps.canonicalize-review.outputs.document-valid != 'true' || "
+        "(steps.canonicalize-review.outputs.filtered-count != '' && "
+        "steps.canonicalize-review.outputs.filtered-count != '0')) }}"
     )
-    if workflow_name in {"claude-code-review.yml", "gemini-auto-review.yml"}:
-        upload_condition = (
-            "${{ always() "
-            "&& steps.review-budget-claim.outputs.allow-invocation == 'true' "
-            "&& steps.canonicalize-review.outcome != 'skipped' "
-            "&& (steps.canonicalize-review.outputs.document-valid != 'true' || "
-            "(steps.canonicalize-review.outputs.filtered-count != '' && "
-            "steps.canonicalize-review.outputs.filtered-count != '0')) }}"
-        )
     assert upload == {
         "name": upload_step_name,
         "if": upload_condition,
@@ -2903,22 +2950,24 @@ def test_gemini_collector_unlinks_seeded_destinations_before_redirection(tmp_pat
         assert not (tmp_path / destination).is_symlink()
 
 
-def test_claude_prompt_requires_shared_finding_grammar_without_workflow_metadata():
+def test_claude_prompt_requests_freeform_markdown_without_workflow_metadata():
     prompt = _step(
         _load("claude-code-review.yml"), "claude-review", "Run Claude Code Review"
     )["with"]["prompt"]
+    prompt = " ".join(prompt.split())
     for required in (
-        "### New findings", "### Still open", "### Resolved", "### Retracted",
-        "Changed anchor: {\"path\":", "Trigger evidence: {\"path\":",
-        "Impact class:", "Material impact:", "Performance basis:",
-        "Fix anchor:", "Resolution:", "Reason:", "RVW-",
-        "runtime", "security", "data-integrity", "user-visible", "performance",
+        "Write a concise Markdown code review only to `claude-review.md`.",
+        "Do not publish it.",
+        "concrete trigger", "user impact", "relevant path and line",
+        "No issues found.", "Do not invent findings.",
     ):
         assert required in prompt
-    assert "Cannot verify" not in prompt
-    assert "must not emit workflow state" in prompt
-    assert "canonicalizer may omit invalid blocks" in prompt
-    assert "#### RVW-<12hex> [SEVERITY] title" in prompt
+    for forbidden in (
+        "### New findings", "### Still open", "### Resolved", "### Retracted",
+        "Changed anchor:", "Trigger evidence:", "RVW-", "canonicalizer",
+    ):
+        assert forbidden not in prompt
+    assert "Do not emit workflow state" in prompt
 
 
 def test_shared_diff_wiring_is_exact_and_scope_safe():
@@ -2974,30 +3023,33 @@ def test_shared_diff_wiring_is_exact_and_scope_safe():
 
 
 @pytest.mark.parametrize(
-    ("filename", "job_name", "provider_name"),
+    ("filename", "job_name", "provider_name", "validation_name"),
     (
-        ("claude-code-review.yml", "claude-review", "Run Claude Code Review"),
-        ("gemini-auto-review.yml", "gemini-review", "Run Gemini Code Review"),
+        (
+            "claude-code-review.yml", "claude-review", "Run Claude Code Review",
+            "Validate Claude review candidate",
+        ),
+        (
+            "gemini-auto-review.yml", "gemini-review", "Run Gemini Code Review",
+            "Canonicalize Gemini review",
+        ),
     ),
 )
-def test_shared_canonicalizer_runs_from_the_prepared_pr_head(
-    filename, job_name, provider_name,
+def test_review_validation_runs_from_the_prepared_pr_head(
+    filename, job_name, provider_name, validation_name,
 ):
     workflow = _load(filename)
     steps = workflow["jobs"][job_name]["steps"]
     prepare = _step(workflow, job_name, "Prepare review diff")
     checkout = _step(workflow, job_name, "Checkout prepared review head")
     provider = _step(workflow, job_name, provider_name)
-    canonicalizer = next(
-        step for step in steps
-        if step.get("uses") == "$/.github/actions/canonicalize-review"
-    )
+    validation = _step(workflow, job_name, validation_name)
 
     assert (
         steps.index(prepare)
         < steps.index(checkout)
         < steps.index(provider)
-        < steps.index(canonicalizer)
+        < steps.index(validation)
     )
     checkout_condition = "${{ steps.prepare-diff.outputs.diff-ready == 'true' }}"
     if filename in {"claude-code-review.yml", "gemini-auto-review.yml"}:
@@ -3144,19 +3196,14 @@ def test_shared_diff_models_use_one_selected_artifact_and_scope_prompt():
         "&& format('{0}/review-delta.diff', runner.temp) "
         "|| format('{0}/review-full.diff', runner.temp) }}"
     )
-    assert "exclusive change set" in claude_model["with"]["prompt"]
-    assert "Changed anchor" in claude_model["with"]["prompt"]
-    assert "concrete causal explanation" in claude_model["with"]["prompt"]
-    assert "Retracted" in claude_model["with"]["prompt"]
-    assert "Do not report speculative, hypothetical, or unconfirmed risks" in claude_model["with"]["prompt"]
-    assert "external documentation or live service behavior" in claude_model["with"]["prompt"]
-    assert "Prior uncertainty is not evidence" in claude_model["with"]["prompt"]
-    assert "depends on unverified external service behavior" in claude_model["with"]["prompt"]
-    assert "must not appear in Still open" in claude_model["with"]["prompt"]
-    assert "Report only findings at MEDIUM or above" in claude_model["with"]["prompt"]
-    assert "For an exception-handler Changed anchor" in claude_model["with"]["prompt"]
-    assert "verify exception inheritance and catch direction" in claude_model["with"]["prompt"]
-    assert "Bash(gh pr" not in claude_model["with"]["claude_args"]
+    claude_prompt = " ".join(claude_model["with"]["prompt"].split())
+    assert "exclusive change set" in claude_prompt
+    assert "Search and read surrounding repository files" in claude_prompt
+    assert "concrete trigger" in claude_prompt
+    assert "Do not report style preferences, cleanup, or speculative risks" in claude_prompt
+    assert '--tools "Read,Grep,Glob,Write"' in claude_model["with"]["claude_args"]
+    assert '--allowed-tools "Read,Grep,Glob,Write(claude-review.md)"' in claude_model["with"]["claude_args"]
+    assert "Bash" not in claude_model["with"]["claude_args"]
 
     gemini = _load("gemini-auto-review.yml")
     gemini_model = _step(gemini, "gemini-review", "Run Gemini Code Review")
@@ -4583,19 +4630,14 @@ def _claude_upsert(
     full_diff_sha256: str = "34" * 32,
     diff_mode: str = "full",
     unchanged_since_previous: str = "false",
-    canonical_outcome: str = "success",
+    candidate_outcome: str = "success",
     document_valid: str = "true",
-    accepted_count: str = "1",
-    filtered_count: str = "2",
-    normalized_count: str = "3",
-    filtered_max_severity: str = "HIGH",
-    canonical_failure_reason: str = "",
+    candidate_failure_reason: str = "",
     budget_allow_invocation: str = "true",
     literal_schema: bool = False,
     current_head: str | None = None,
     workflow_runs: list[dict] | None = None,
     workflow_run_attempt_sequences: dict[str, list[dict]] | None = None,
-    candidate_artifact: str = "success",
     provider_failure_reason: str = "",
     fallback_mode: str = "normal",
     fallback_state_route_json: str = "",
@@ -4605,7 +4647,7 @@ def _claude_upsert(
     workdir = tmp_path / ("with-review" if with_review else "without-review")
     workdir.mkdir()
     if with_review:
-        (workdir / "claude-review-canonical.md").write_text(review, encoding="utf-8")
+        (workdir / "claude-review-publish.md").write_text(review, encoding="utf-8")
     if raw_review is not None:
         (workdir / "claude-review.md").write_text(raw_review, encoding="utf-8")
     env = {
@@ -4622,18 +4664,14 @@ def _claude_upsert(
         "FULL_DIFF_SHA256": full_diff_sha256,
         "DIFF_MODE": diff_mode,
         "UNCHANGED_SINCE_PREVIOUS": unchanged_since_previous,
-        "CANONICAL_OUTCOME": canonical_outcome,
+        "CANDIDATE_OUTCOME": candidate_outcome,
         "DOCUMENT_VALID": document_valid,
-        "ACCEPTED_COUNT": accepted_count,
-        "FILTERED_COUNT": filtered_count,
-        "NORMALIZED_COUNT": normalized_count,
-        "FILTERED_MAX_SEVERITY": filtered_max_severity,
-        "CANONICAL_FAILURE_REASON": canonical_failure_reason,
-        "CANDIDATE_ARTIFACT": candidate_artifact,
+        "CANDIDATE_FAILURE_REASON": candidate_failure_reason,
         "BUDGET_ALLOW_INVOCATION": budget_allow_invocation,
         "FALLBACK_MODE": fallback_mode,
         "FALLBACK_STATE_ROUTE_JSON": fallback_state_route_json,
         "BOT_LOGIN": "github-actions[bot]",
+        "RUNNER_TEMP": str(workdir),
     }
     if not literal_schema:
         comments = [_upgrade_claude_v2_fixture(comment) for comment in comments]
@@ -4702,7 +4740,7 @@ def test_mismatch_failure_publishes_authenticated_reason(tmp_path):
         "skipped",
         [],
         with_review=False,
-        canonical_outcome="skipped",
+        candidate_outcome="skipped",
         document_valid="false",
         provider_failure_reason="workflow_validation_mismatch",
     )
@@ -4856,30 +4894,33 @@ def test_claude_first_v3_success_reuses_v2_display_target_without_trusting_prose
 
 
 @node_required
-def test_claude_success_publishes_only_canonical_file_bytes(tmp_path):
-    canonical = "### New findings\n\nNone\n- Run: `pytest -q` is evidence\n"
+def test_claude_success_publishes_only_validated_file_bytes(tmp_path):
+    review = "# Unusual title\n\n```json\n{\"status\": \"review\"}\n```\n"
     calls = _claude_upsert(
-        tmp_path, "success", [], with_review=True, review=canonical,
+        tmp_path, "success", [], with_review=True, review=review,
         raw_review="[CRITICAL] RAW UNVALIDATED CLAIM",
-        accepted_count="0", filtered_count="7", normalized_count="1",
-        filtered_max_severity="CRITICAL",
     )
     body = _single_mutation_body(calls)
-    assert canonical in body
+    assert review in body
     assert "RAW UNVALIDATED CLAIM" not in body
-    assert body.count("- Validation: accepted=0; filtered=7; normalized=1; filtered_max=CRITICAL") == 1
+    assert "- Validation:" not in body
+    state = _posted_state(body)
+    assert state["quality_schema"] == 2
+    assert [state[key] for key in (
+        "accepted_count", "filtered_count", "normalized_count", "filtered_max_severity"
+    )] == [None, None, None, None]
 
 
 @node_required
 def test_claude_first_v3_failure_has_null_quality_state(tmp_path):
     calls = _claude_upsert(
         tmp_path, "failure", [], with_review=False,
-        canonical_outcome="skipped", document_valid="false",
+        candidate_outcome="skipped", document_valid="false",
     )
     body = _single_mutation_body(calls)
     state = _posted_state(body)
     assert state["schema"] == 3
-    assert state["quality_schema"] == 1
+    assert state["quality_schema"] == 2
     assert state["attempt_status"] == "failure"
     assert state["successful_head"] is None
     assert state["full_diff_sha256"] is None
@@ -4907,7 +4948,7 @@ def test_claude_stale_v3_failure_preserves_authenticated_success_and_quality(tmp
 
     calls = _claude_upsert(
         tmp_path, "success", [existing], with_review=False,
-        document_valid="false", canonical_failure_reason="candidate_missing",
+        document_valid="false", candidate_failure_reason="candidate_missing",
     )
     body = _single_mutation_body(calls)
     state = _posted_state(body)
@@ -4925,6 +4966,27 @@ def test_claude_stale_v3_failure_preserves_authenticated_success_and_quality(tmp
 
 
 @node_required
+def test_claude_q2_failure_preserves_freeform_body_and_null_quality(tmp_path):
+    prior_head = "ab" * 20
+    prior_state = _v3_freeform_state(run_id=1, head=prior_head)
+    prior_body = "# Review notes\n\nJSON-like: `{\"RVW-deadbeef0000\": true}`\n"
+    existing = _bot("github-actions[bot]", _v3_body(prior_state, prior_body), 11)
+
+    calls = _claude_upsert(
+        tmp_path, "success", [existing], with_review=False,
+        document_valid="false", candidate_failure_reason="candidate_missing",
+    )
+
+    body = _single_mutation_body(calls)
+    state = _posted_state(body)
+    assert prior_body in body
+    assert state["quality_schema"] == 2
+    assert [state[key] for key in (
+        "accepted_count", "filtered_count", "normalized_count", "filtered_max_severity"
+    )] == [None, None, None, None]
+
+
+@node_required
 def test_claude_unchanged_v3_success_advances_head_and_preserves_body_hash_quality(tmp_path):
     prior_head = "ab" * 20
     current_head = "cd" * 20
@@ -4935,7 +4997,7 @@ def test_claude_unchanged_v3_success_advances_head_and_preserves_body_hash_quali
         tmp_path, "skipped", [existing], with_review=False,
         diff_mode="unchanged", unchanged_since_previous="true",
         attempt_head=current_head, current_head=current_head,
-        full_diff_sha256="12" * 32, canonical_outcome="skipped", document_valid="false",
+        full_diff_sha256="12" * 32, candidate_outcome="skipped", document_valid="false",
         budget_allow_invocation="false",
     )
     body = _single_mutation_body(calls)
@@ -4950,6 +5012,33 @@ def test_claude_unchanged_v3_success_advances_head_and_preserves_body_hash_quali
         "accepted_count", "filtered_count", "normalized_count", "filtered_max_severity"
     )] == [1, 2, 3, "HIGH"]
     assert canonical in body
+
+
+@node_required
+def test_claude_q2_unchanged_reuses_freeform_body_and_null_quality(tmp_path):
+    prior_head = "ab" * 20
+    current_head = "cd" * 20
+    prior_state = _v3_freeform_state(run_id=1, head=prior_head)
+    prior_body = "## Odd heading\n\nNo schema-shaped findings here.\n"
+    existing = _bot("github-actions[bot]", _v3_body(prior_state, prior_body), 11)
+
+    calls = _claude_upsert(
+        tmp_path, "skipped", [existing], with_review=False,
+        diff_mode="unchanged", unchanged_since_previous="true",
+        attempt_head=current_head, current_head=current_head,
+        full_diff_sha256="12" * 32, candidate_outcome="skipped",
+        document_valid="false", budget_allow_invocation="false",
+        literal_schema=True,
+    )
+
+    body = _single_mutation_body(calls)
+    state = _posted_state(body)
+    assert prior_body in body
+    assert state["review_execution"] == "reused"
+    assert state["quality_schema"] == 2
+    assert [state[key] for key in (
+        "accepted_count", "filtered_count", "normalized_count", "filtered_max_severity"
+    )] == [None, None, None, None]
 
 
 @node_required
@@ -5006,7 +5095,7 @@ def test_claude_oversize_stale_envelope_leaves_prior_success_untouched(tmp_path)
 
     calls = _claude_upsert(
         tmp_path, "success", [existing], with_review=False,
-        document_valid="false", canonical_failure_reason="candidate_missing",
+        document_valid="false", candidate_failure_reason="candidate_missing",
     )
 
     assert not any(call[0] in {"create", "update"} for call in calls)
@@ -5017,21 +5106,21 @@ def test_claude_oversize_stale_envelope_leaves_prior_success_untouched(tmp_path)
 
 @node_required
 @pytest.mark.parametrize(
-    ("outcome", "diff_ready", "canonical_outcome", "document_valid", "hard_reason", "expected"),
+    ("outcome", "diff_ready", "candidate_outcome", "document_valid", "hard_reason", "expected"),
     [
         ("failure", "false", "failure", "false", "candidate_missing", "diff_unavailable"),
         ("failure", "true", "failure", "false", "candidate_missing", "provider_failure"),
         ("success", "true", "failure", "false", "candidate_missing", "candidate_missing"),
-        ("success", "true", "failure", "false", "invented", "canonicalizer_error"),
+        ("success", "true", "failure", "false", "invented", "candidate_validation_failed"),
     ],
 )
 def test_claude_failure_reason_precedence_is_closed(
-    tmp_path, outcome, diff_ready, canonical_outcome, document_valid, hard_reason, expected
+    tmp_path, outcome, diff_ready, candidate_outcome, document_valid, hard_reason, expected
 ):
     calls = _claude_upsert(
         tmp_path, outcome, [], with_review=False, diff_ready=diff_ready,
-        canonical_outcome=canonical_outcome, document_valid=document_valid,
-        canonical_failure_reason=hard_reason,
+        candidate_outcome=candidate_outcome, document_valid=document_valid,
+        candidate_failure_reason=hard_reason,
     )
     assert expected in _single_mutation_body(calls)
 
@@ -5144,14 +5233,19 @@ def test_provider_step_outcome_controls_execution_state(
     tmp_path, reviewer, outcome, expected_execution
 ):
     upsert = _claude_upsert if reviewer == "claude" else _gemini_upsert
+    outcome_arg = (
+        {"candidate_outcome": "skipped"}
+        if reviewer == "claude"
+        else {"canonical_outcome": "skipped"}
+    )
     calls = upsert(
         tmp_path,
         outcome,
         [],
         with_review=False,
-        canonical_outcome="skipped",
         document_valid="false",
         budget_allow_invocation="true",
+        **outcome_arg,
     )
 
     body = _single_mutation_body(calls)
@@ -6447,7 +6541,7 @@ def test_gemini_upsert_discards_stale_head_before_comment_mutation(tmp_path):
         ("success", "true", "REAL FINDING", "true", "success"),
     ],
 )
-def test_claude_checkpoint_requires_coverage_and_valid_canonical_document(
+def test_claude_checkpoint_requires_diff_and_valid_candidate_document(
     tmp_path, outcome, diff_ready, review, document_valid, expected_status
 ):
     calls = _claude_upsert(
@@ -6458,7 +6552,7 @@ def test_claude_checkpoint_requires_coverage_and_valid_canonical_document(
         review=review,
         diff_ready=diff_ready,
         document_valid=document_valid,
-        canonical_failure_reason="ambiguous_document" if document_valid == "false" else "",
+        candidate_failure_reason="candidate_unsafe" if document_valid == "false" else "",
     )
     body = [c for c in calls if c[0] == "create"][0][1]["body"]
     assert f"- Status: {expected_status}" in body
@@ -6468,7 +6562,7 @@ def test_claude_checkpoint_requires_coverage_and_valid_canonical_document(
     assert state["attempt_status"] == expected_status
     assert state["diff_mode"] == "full"
     assert state["schema"] == 3
-    assert state["quality_schema"] == 1
+    assert state["quality_schema"] == 2
     assert state["reviewer"] == "claude"
     assert state["pr"] == 7
     assert state["run_id"] == 42
@@ -6494,7 +6588,7 @@ def test_claude_infra_only_output_preserves_prior_success_as_stale(tmp_path):
         [_bot("github-actions[bot]", old_body, 11)],
         with_review=False,
         document_valid="false",
-        canonical_failure_reason="ambiguous_document",
+        candidate_failure_reason="candidate_unsafe",
     )
     new_body = [c for c in calls if c[0] == "update"][0][1]["body"]
     assert "LAST GOOD REVIEW" in new_body
@@ -6780,7 +6874,7 @@ def test_upsert_failure_stamp_replaces_previous_attempt_line(tmp_path):
 
 
 @node_required
-def test_upsert_strips_model_validation_line_from_canonical_output(tmp_path):
+def test_upsert_preserves_validation_like_freeform_prose_without_trusted_counter(tmp_path):
     review = (
         "REAL FINDING\n"
         "- Validation: accepted=999; filtered=0; normalized=0; filtered_max=none\n"
@@ -6793,8 +6887,11 @@ def test_upsert_strips_model_validation_line_from_canonical_output(tmp_path):
     assert "REAL FINDING" in body
     assert "- Run: `pytest -q` to reproduce" in body   # 정상 리뷰 라인 생존
     assert body.count("## Claude Code Review (latest)") == 1
-    assert "accepted=999" not in body
+    assert "accepted=999" in body
     assert body.count("- Validation: ") == 1
+    state = _posted_state(body)
+    assert state["quality_schema"] == 2
+    assert state["accepted_count"] is None
 
 
 @node_required
@@ -19365,87 +19462,21 @@ def test_gemini_success_comment_omits_the_raw_candidate_pointer(tmp_path):
 
 
 
-def test_claude_uploads_the_raw_candidate_alongside_the_rejected_diagnostic():
+def test_claude_does_not_upload_candidate_or_rejected_diagnostic():
     workflow = _load("claude-code-review.yml")
-    names = [step.get("name") for step in workflow["jobs"]["claude-review"]["steps"]]
-    candidate = _step(workflow, "claude-review", "Upload Claude review candidate")
-
-    assert (
-        names.index("Canonicalize Claude review")
-        < names.index("Upload Claude review candidate")
-        < names.index("Upload rejected Claude review diagnostic")
-    )
-    assert candidate["id"] == "upload-candidate"
-    assert candidate["uses"] == (
-        "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
-    )
-    assert candidate["if"] == (
-        "${{ always() "
-        "&& steps.review-budget-claim.outputs.allow-invocation == 'true' "
-        "&& steps.canonicalize-review.outcome != 'skipped' "
-        "&& (steps.canonicalize-review.outputs.document-valid != 'true' || "
-        "(steps.canonicalize-review.outputs.filtered-count != '' && "
-        "steps.canonicalize-review.outputs.filtered-count != '0')) "
-        "&& hashFiles('claude-review.md') != '' }}"
-    )
-    assert candidate["with"] == {
-        "name": "claude-candidate-${{ github.run_id }}-${{ github.run_attempt }}",
-        "path": "${{ github.workspace }}/claude-review.md",
-        "if-no-files-found": "ignore",
-        "retention-days": "1",
-        "overwrite": "false",
-    }
-
-
-def test_claude_upsert_receives_the_candidate_upload_outcome():
-    workflow = _load("claude-code-review.yml")
+    steps = workflow["jobs"]["claude-review"]["steps"]
+    names = {step.get("name") for step in steps}
+    assert "Upload Claude review candidate" not in names
+    assert "Upload rejected Claude review diagnostic" not in names
+    for step in steps:
+        if step.get("uses", "").startswith("actions/upload-artifact@"):
+            assert step.get("with", {}).get("path") not in {
+                "${{ github.workspace }}/claude-review.md",
+                "${{ runner.temp }}/claude-review-publish.md",
+            }
     upsert = _step(workflow, "claude-review", "Upsert review comment")
-
-    assert upsert["env"]["CANDIDATE_ARTIFACT"] == (
-        "${{ steps.upload-candidate.outcome }}"
-    )
-
-
-@node_required
-def test_claude_rejected_candidate_failure_comment_names_the_raw_artifact(tmp_path):
-    calls = _claude_upsert(
-        tmp_path,
-        "success",
-        [],
-        with_review=False,
-        canonical_outcome="success",
-        document_valid="false",
-        canonical_failure_reason="ambiguous_document",
-    )
-
-    body = _single_mutation_body(calls)
-    assert "Claude review failed: `ambiguous_document`" in body
-    assert "Candidate (raw): artifact `claude-candidate-42-1`" in body
-
-
-@node_required
-def test_claude_missing_candidate_rejection_omits_the_pointer(tmp_path):
-    calls = _claude_upsert(
-        tmp_path,
-        "skipped",
-        [],
-        with_review=False,
-        canonical_outcome="success",
-        document_valid="false",
-        canonical_failure_reason="candidate_missing",
-        candidate_artifact="skipped",
-    )
-
-    body = _single_mutation_body(calls)
-    assert "- Status: failure" in body
-    assert "claude-candidate-" not in body
-
-
-@node_required
-def test_claude_success_comment_omits_the_raw_candidate_pointer(tmp_path):
-    calls = _claude_upsert(tmp_path, "success", [], with_review=True)
-
-    assert "claude-candidate-" not in _single_mutation_body(calls)
+    assert "CANDIDATE_ARTIFACT" not in upsert["env"]
+    assert "claude-candidate-" not in upsert["with"]["script"]
 
 
 
@@ -20294,7 +20325,6 @@ if __name__ == "__main__":
 @pytest.mark.parametrize(
     ("workflow", "job", "name"),
     (
-        ("claude-code-review.yml", "claude-review", "Summarize filtered Claude findings"),
         ("gemini-auto-review.yml", "gemini-review", "Summarize filtered Gemini findings"),
     ),
 )
@@ -20314,7 +20344,6 @@ def test_filtered_findings_reach_the_run_summary(workflow, job, name):
 # --- a valid round whose quality filter dropped findings keeps its raw evidence (issue #163) ---
 
 PRESERVATION_UPLOADS = (
-    ("claude-code-review.yml", "claude-review", "Claude", "claude-review.md"),
     ("gemini-auto-review.yml", "gemini-review", "Gemini", "gemini_review.md"),
 )
 

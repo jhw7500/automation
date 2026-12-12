@@ -199,6 +199,7 @@ REVIEW_DIAGNOSTICS_RELEASE = (1, 88)
 COMMIT_AUDIT_SUMMARY_RELEASE = (1, 89)
 CHECK_WORKFLOW_ENABLED_RELEASE = (1, 90)
 OPENCODE_GLM_53_RELEASE = (1, 90)
+CLAUDE_FREEFORM_REVIEW_RELEASE = (1, 91)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -421,6 +422,12 @@ def release_supports_opencode_glm_53(ref: str) -> bool:
     """Return whether the release uses GLM-5.3 for OpenCode."""
 
     return _release_version(ref) >= OPENCODE_GLM_53_RELEASE
+
+
+def release_supports_claude_freeform_review(ref: str) -> bool:
+    """Return whether Claude publishes its bounded free-form Markdown review."""
+
+    return _release_version(ref) >= CLAUDE_FREEFORM_REVIEW_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(
