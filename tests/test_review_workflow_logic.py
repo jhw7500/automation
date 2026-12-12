@@ -464,11 +464,14 @@ def test_review_policy_jobs_do_not_drop_pull_request_read_permission():
         assert pull_request_permission in {"inherited", "read"}
 
 
-def test_claude_freeform_pilot_rejects_other_callers_before_checkout():
+def test_claude_review_accepts_consumer_callers_and_requires_model_only_for_admitted_reviews():
     jobs = REVIEW_WORKFLOWS["claude-code-review"]["jobs"]
-    guard = jobs["check-enabled"]["steps"][0]
-    assert guard["if"] == "github.repository != 'jhw7500/automation'"
-    assert subprocess.run(["bash", "-c", guard["run"]], capture_output=True).returncode == 1
+    check = jobs["check-enabled"]
+    assert "if" not in check
+    assert check["steps"][0]["name"] == "Checkout"
+    assert all("github.repository" not in step.get("if", "") for step in check["steps"])
+    model = next(step for step in check["steps"] if step.get("id") == "model")
+    assert model["if"] == "steps.check.outputs.enabled == 'true' && steps.review_policy.outputs.run-review == 'true'"
     assert jobs["claude-review"]["needs"] == "check-enabled"
 
 

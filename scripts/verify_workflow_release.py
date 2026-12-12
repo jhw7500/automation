@@ -72,6 +72,7 @@ from scripts.workflow_release_inventory import (
     release_supports_claude_caller_pin_diagnostics,
     release_supports_check_workflow_enabled,
     release_supports_claude_freeform_review,
+    release_supports_claude_consumer_review,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -6408,6 +6409,8 @@ def _verify_review_invocation_budget(
                       _load_release_yaml(payload, reject_duplicate_keys=True))
             _fallback_parsed_seal(relative, parsed, ref)
             expected = EXPECTED_CLAUDE_FALLBACK_SHA256[relative]
+            if not release_supports_claude_consumer_review(ref):
+                expected = V191_RELEASE_SHA256.get(relative, expected)
             if not release_supports_claude_freeform_review(ref):
                 expected = V190_RELEASE_SHA256.get(relative, expected)
             if not release_supports_check_workflow_enabled(ref):
@@ -7944,7 +7947,7 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
     ".github/workflows/claude.yml": "c8edbbc7e2cf9dc22b12c2d8fc2dcddd4c7c5ebc375415334967ed360f126655",
-    ".github/workflows/claude-code-review.yml": "6fcee7712c7fd2bb29b6b8fba7764ac7f9c5f58998e1d63daa1d88362cc91a22",
+    ".github/workflows/claude-code-review.yml": "dcbc2c51a7eb2c5755cc013624b58f37f1fd93bcd2d4bb3be45bd7313df9de2f",
     ".github/workflows/opencode-auto-review.yml": "e33c0340d1a209ae26df17c456b8c2dc87e6c97a2253ccc1e72de378b075525f",
     ".github/actions/recover-opencode-review/evidence.py": "67c0f7592cdcab3562434f66ce5335dcd90d93fd45750e51c52f4888b167b571",
     ".github/actions/recover-opencode-review/replay.js": "07cff58938e8803cd98c2f5b80840d14d7209378e680d17209536f2a14882aff",
@@ -7957,9 +7960,15 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
     ".github/workflows/claude.yml": "a411924c1aa2628c41dd5fe4a479947e7215308e638853ec4c25764617f27f9c",
-    ".github/workflows/claude-code-review.yml": "c296252253db92e588696e2fe682ee609116b1a9e091ccafe377ea17f229b656",
+    ".github/workflows/claude-code-review.yml": "3cad20f74f832192883486617bd1f264ae92495eba24e95b3c665b2b60cdcda8",
     ".github/workflows/opencode-auto-review.yml": "88b16f0573edbd40265fc521476f23a4b5632a01d7fb4f0428035620b8591b61",
     ".github/actions/recover-opencode-review/evidence.py": "07228f1a945f1223aafa57f762d8f684d9a9a86ec637d056c214a567133867b8",
+}
+V191_RELEASE_SHA256 = {
+    ".github/workflows/claude-code-review.yml": "6fcee7712c7fd2bb29b6b8fba7764ac7f9c5f58998e1d63daa1d88362cc91a22",
+}
+V191_RELEASE_PARSED_SHA256 = {
+    ".github/workflows/claude-code-review.yml": "c296252253db92e588696e2fe682ee609116b1a9e091ccafe377ea17f229b656",
 }
 V190_RELEASE_SHA256 = {
     ".github/actions/claude-rollout-fallback/contract.py": "ae39e0f9c0a1faa6831559c93150fca7f768fbaa0257aade70f045abd0eafff6",
@@ -8156,6 +8165,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_claude_consumer_review(ref):
+        expected = V191_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_claude_freeform_review(ref):
         expected = V190_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_check_workflow_enabled(ref):
@@ -8398,6 +8409,24 @@ def require_claude_fallback_inputs(review: object, ref: str = "v1.78.1") -> None
         raise ReleaseVerificationError("Claude fallback input/publication contract differs") from None
 
 
+def require_claude_consumer_review(review: object, ref: str) -> None:
+    if not release_supports_claude_consumer_review(ref):
+        return
+    try:
+        steps = review["jobs"]["check-enabled"]["steps"]
+        if any(step.get("name") == "Restrict the free-form pilot to the automation repository"
+               for step in steps):
+            raise ValueError("repository restriction remains")
+        by_id = {step["id"]: step for step in steps if "id" in step}
+        if by_id["model"].get("if") != (
+            "steps.check.outputs.enabled == 'true' && "
+            "steps.review_policy.outputs.run-review == 'true'"
+        ):
+            raise ValueError("model resolution admission differs")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ReleaseVerificationError("Claude consumer review contract differs") from None
+
+
 def require_budget_schema_two(root: Path, ref: str = "v1.78.1") -> None:
     relative = ".github/actions/review-invocation-budget/review_invocation_budget.py"
     try:
@@ -8499,12 +8528,15 @@ def verify_claude_rollout_fallback_contract(
         require_claude_fallback_permissions(caller, router, review, ref)
         require_claude_fallback_routes(router, ref)
         require_claude_fallback_inputs(review, ref)
+        require_claude_consumer_review(review, ref)
         require_budget_schema_two(root, ref)
         require_request_and_receipt_contracts(root, ref)
         for relative in (".github/actions/claude-rollout-fallback/action.yml",
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_claude_consumer_review(ref):
+                expected = V191_RELEASE_SHA256.get(relative, expected)
             if not release_supports_claude_freeform_review(ref):
                 expected = V190_RELEASE_SHA256.get(relative, expected)
             if not release_supports_check_workflow_enabled(ref):

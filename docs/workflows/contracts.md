@@ -887,19 +887,18 @@ dependency without that inventory; the historical `v1.44` inventory remains unch
 
 ### Claude free-form reviews (v1.91+)
 
-The v1.91 candidate runs only in `jhw7500/automation`. Its managed review selects
-`claude-sonnet-5` from `workflows.claude-code-review.model`. The self caller and the
-local reusable workflow must match their default-branch versions for the Claude Action
-to invoke the model. Once those workflows are on `main`, use a separate same-repository
-PR with an ordinary code change for the live test. The candidate rejects other
-repositories before checkout. Consumers keep their v1.90 pins.
+The v1.91 pilot is restricted to `jhw7500/automation`. Starting with v1.92,
+consumer repositories can pin the managed Claude review caller to the release
+commit and set `workflows.claude-code-review.model` in their own
+`.github/workflow-config.yml`. When a review is enabled and requested, the model must be a nonempty string. For Sonnet 5
+use `claude-sonnet-5`. The interactive `claude.model` is configured separately.
+Publishing the release leaves existing consumer SHA pins in place.
 
-For the test PR, verify that the sticky comment's successful head matches the tested
-commit, that `review_execution` is `performed`, and that the corresponding finalized
-budget entry records a model call. Compare the published body with the known defect
-and record any repeated findings or false alarms. Close the test PR after recording
-the observation. Publishing a tag or adopting a fleet release requires a separate
-decision under issue #253.
+For a live test, first land the caller on the consumer's default branch, then review
+a separate code PR. Check that the sticky comment's successful head matches the
+tested commit, that `review_execution` is `performed`, and that the finalized budget
+entry records the model route and call. Read the published body to assess whether
+Claude identified the defect.
 
 Claude reads the prepared full or delta diff and can search the checkout with Grep and Glob.
 It writes a Markdown review to `claude-review.md`, describing bugs or regressions, their
