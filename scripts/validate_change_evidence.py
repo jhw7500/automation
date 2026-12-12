@@ -2693,7 +2693,7 @@ def _validate_text(
             )
         elif not title:
             findings.append(Finding("commit-title-empty", "Commit title is required.", 1))
-        elif len(text_lines[0]) >= 72:
+        elif len(text_lines[0]) > 72:
             findings.append(
                 Finding("commit-title-too-long", "Commit title must be 72 characters or fewer.", 1)
             )
