@@ -29,6 +29,10 @@ PRE_V178_FILES = (
 
 V189_RELEASE_COMMIT = "ac73b3308e29ef80d9cb01a92da376732978ba6c"
 V190_RELEASE_COMMIT = "5c522fcdf560e637614203b3faae11d24c67d3a3"
+V191_RELEASE_COMMIT = "6878344b0852c755f13c33e03fb14f9a4ccf24e5"
+PRE_V192_CLAUDE_CONSUMER_FILES = (
+    ".github/workflows/claude-code-review.yml",
+)
 PRE_V191_CLAUDE_FREEFORM_FILES = (
     ".github/actions/claude-rollout-fallback/contract.py",
     "scripts/verify_claude_rollout_fallback.py",
@@ -36,15 +40,45 @@ PRE_V191_CLAUDE_FREEFORM_FILES = (
 )
 
 
-def restore_pre_v191_claude_freeform(repo: Path) -> None:
-    """Restore authenticated v1.90 Claude review bytes over copied current bytes."""
-    from scripts.verify_workflow_release import V190_RELEASE_SHA256, VerifiedCommitTree
+def restore_pre_v192_claude_consumers(repo: Path) -> None:
+    """Restore authenticated v1.91 automation-only Claude review bytes."""
+    from scripts.verify_workflow_release import V191_RELEASE_SHA256, VerifiedCommitTree
 
     root = Path(__file__).resolve().parents[1]
     tree = None
-    for relative in PRE_V191_CLAUDE_FREEFORM_FILES:
+    for relative in PRE_V192_CLAUDE_CONSUMER_FILES:
         path = repo / relative
         if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V191_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V191_RELEASE_SHA256[relative]
+        path.write_bytes(original)
+
+
+def restore_pre_v191_claude_freeform(repo: Path) -> None:
+    """Restore authenticated v1.90 Claude review bytes over copied current bytes."""
+    from scripts.verify_workflow_release import (
+        V190_RELEASE_SHA256,
+        V191_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    restore_pre_v192_claude_consumers(repo)
+    tree = None
+    for relative in PRE_V191_CLAUDE_FREEFORM_FILES:
+        path = repo / relative
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        current = (root / relative).read_bytes()
+        published_v191 = V191_RELEASE_SHA256.get(relative)
+        if payload != current and (
+            published_v191 is None
+            or hashlib.sha256(payload).hexdigest() != published_v191
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V190_RELEASE_COMMIT)
