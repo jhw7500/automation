@@ -887,14 +887,19 @@ dependency without that inventory; the historical `v1.44` inventory remains unch
 
 ### Claude free-form reviews (v1.91+)
 
-The v1.91 candidate is under evaluation on one PR in `jhw7500/automation`. Its local
-self-review caller runs the PR revision. The candidate rejects calls from other repositories
-before checkout. Consumers keep their v1.90 pins. The pilot ends after a maintainer reads
-the authenticated sticky review for that PR head and records actionable findings, repeated
-findings and false alarms separately. A reused body is one observation. If no finding is
-published, the pilot provides no evidence on finding readability or repetition. Close the
-pilot PR after collecting the observation. Publishing a tag or adopting a fleet release
-requires a separate decision under issue #253.
+The v1.91 candidate runs only in `jhw7500/automation`. Its managed review selects
+`claude-sonnet-5` from `workflows.claude-code-review.model`. The self caller and the
+local reusable workflow must match their default-branch versions for the Claude Action
+to invoke the model. Once those workflows are on `main`, use a separate same-repository
+PR with an ordinary code change for the live test. The candidate rejects other
+repositories before checkout. Consumers keep their v1.90 pins.
+
+For the test PR, verify that the sticky comment's successful head matches the tested
+commit, that `review_execution` is `performed`, and that the corresponding finalized
+budget entry records a model call. Compare the published body with the known defect
+and record any repeated findings or false alarms. Close the test PR after recording
+the observation. Publishing a tag or adopting a fleet release requires a separate
+decision under issue #253.
 
 Claude reads the prepared full or delta diff and can search the checkout with Grep and Glob.
 It writes a Markdown review to `claude-review.md`, describing bugs or regressions, their

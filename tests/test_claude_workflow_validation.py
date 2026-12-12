@@ -475,8 +475,8 @@ def test_skipped_action_cannot_publish_a_seeded_valid_candidate(tmp_path):
 ])
 def test_nonexecution_publishes_reason_without_candidate_missing(tmp_path, reason):
     calls = _claude_upsert(
-        tmp_path, "skipped", [], False, canonical_outcome="skipped",
-        canonical_failure_reason="candidate_missing", provider_failure_reason=reason,
+        tmp_path, "skipped", [], False, candidate_outcome="skipped",
+        candidate_failure_reason="candidate_missing", provider_failure_reason=reason,
     )
     body = next(call[1]["body"] for call in calls if call[0] == "create")
     assert _posted_state(body)["review_execution"] == "not_performed"

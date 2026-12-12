@@ -112,19 +112,12 @@ jobs:
       - name: Resolve Claude model from config
         id: model
         run: |-
-          CONFIG_FILE=".github/workflow-config.yml"
-          model=""
-          if [[ -f "$CONFIG_FILE" ]]; then
-            # Per-workflow override: workflows.claude-code-review.model
-            # Falls back to shared setting: claude.model
-            # Empty/missing → action default
-            model="$(ruby -ryaml -e '
-              cfg = (YAML.load_file(ARGV[0]) rescue {}) || {}
-              v = cfg.dig("workflows", "claude-code-review", "model")
-              v = cfg.dig("claude", "model") if v.nil? || v.to_s.strip.empty?
-              puts(v.to_s.strip)
-            ' "$CONFIG_FILE" 2>/dev/null || echo "")"
-          fi
+          model="$(ruby -ryaml -e '
+            config = YAML.load_file(ARGV.fetch(0))
+            model = config.dig("workflows", "claude-code-review", "model")
+            abort "Missing managed Claude review model" unless model.is_a?(String) && !model.strip.empty?
+            puts model.strip
+          ' .github/workflow-config.yml)"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
 
   claude-review:
