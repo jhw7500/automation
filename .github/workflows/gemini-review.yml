@@ -308,7 +308,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           settings: &gemini_review_settings |-
@@ -413,7 +413,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           settings: *gemini_review_settings
@@ -443,7 +443,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: "${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-3-flash-preview' }}"
+          gemini_model: "${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL || 'gemini-3-flash-preview' }}"
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           settings: *gemini_review_settings
@@ -465,8 +465,8 @@ jobs:
         env:
           ISSUE_NUMBER: '${{ inputs.pr_number || github.event.pull_request.number || github.event.issue.number }}'
           RUN_URL: '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}'
-          MODEL_PRIMARY: '${{ vars.GEMINI_MODEL }}'
-          MODEL_FALLBACK: "${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-3-flash-preview' }}"
+          MODEL_PRIMARY: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
+          MODEL_FALLBACK: "${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL || 'gemini-3-flash-preview' }}"
           OUTCOME_1: '${{ steps.gemini_pr_review_1.outcome }}'
           RESP_1: '${{ steps.gemini_pr_review_1.outputs.summary }}'
           ERR_1: '${{ steps.gemini_pr_review_1.outputs.error }}'

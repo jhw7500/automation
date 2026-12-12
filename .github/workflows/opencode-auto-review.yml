@@ -48,6 +48,8 @@ jobs:
       policy_run: ${{ steps.review_policy.outputs.run-review }}
       policy_reason: ${{ steps.review_policy.outputs.reason }}
       policy_head: ${{ steps.review_policy.outputs.head-sha }}
+      model: ${{ steps.model.outputs.model }}
+      model_route_json: ${{ steps.model.outputs.model_route_json }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,6 +74,22 @@ jobs:
           force-review: ${{ inputs.force_review && 'true' || 'false' }}
           github-token: ${{ github.token }}
 
+      - name: Resolve OpenCode review model
+        id: model
+        if: steps.check.outputs.enabled == 'true' && steps.review_policy.outputs.run-review == 'true'
+        shell: bash
+        env:
+          MODEL_OVERRIDE: ${{ vars.OPENCODE_REVIEW_MODEL }}
+        run: |
+          set -euo pipefail
+          model="${MODEL_OVERRIDE:-zai-coding-plan/glm-5.3}"
+          [[ "$model" =~ ^zai-coding-plan/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
+            echo 'Invalid OpenCode review model' >&2
+            exit 1
+          }
+          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+          printf 'model_route_json=%s\n' "$(jq -cn --arg model "$model" '[$model]')" >> "$GITHUB_OUTPUT"
+
   opencode-prepare:
     needs: check-enabled
     if: >-
@@ -95,6 +113,8 @@ jobs:
       allow_invocation: ${{ steps.review-budget-claim.outputs.allow-invocation }}
       budget_decision: ${{ steps.review-budget-claim.outputs.decision }}
       budget_checkpoint_sha256: ${{ steps.review-budget-claim.outputs.checkpoint-sha256 }}
+      model: ${{ needs.check-enabled.outputs.model }}
+      model_route_json: ${{ needs.check-enabled.outputs.model_route_json }}
       authenticated_review_json: ${{ steps.ctx.outputs.authenticated_review_json }}
       candidate_nonce: ${{ steps.build-handoff.outputs.candidate_nonce }}
       workflow_head_sha: ${{ steps.build-handoff.outputs.workflow_head_sha }}
@@ -603,7 +623,7 @@ jobs:
           force-review: ${{ inputs.force_review && 'true' || 'false' }}
           input-files-json: ${{ format('["{0}/review-full.diff","{0}/review-scope.json"]', github.workspace) }}
           authenticated-review-json: ${{ steps.ctx.outputs.authenticated_review_json }}
-          model-route-json: '["zai-coding-plan/glm-5.3"]'
+          model-route-json: ${{ needs.check-enabled.outputs.model_route_json }}
           effort: final-review/default
           checkpoint-file: ${{ runner.temp }}/opencode-review-budget-claim.json
           max-rounds: ${{ vars.REVIEW_MAX_ROUNDS }}
@@ -816,6 +836,9 @@ jobs:
       - name: Initialize OpenCode review metrics
         id: initialize-review-metrics
         shell: bash
+        env:
+          REVIEW_MODEL: ${{ needs.opencode-prepare.outputs.model }}
+          REVIEW_MODEL_ROUTE_JSON: ${{ needs.opencode-prepare.outputs.model_route_json }}
         run: |
           set -euo pipefail
           umask 077
@@ -825,7 +848,10 @@ jobs:
           printf '0\n' > "$metrics/call-count"
           date +%s > "$metrics/started-at"
           printf '0\n' > "$metrics/elapsed-seconds"
-          printf '["zai-coding-plan/glm-5.3"]\n' > "$metrics/model-route.json"
+          jq -e --arg model "$REVIEW_MODEL" \
+            'type == "array" and length == 1 and .[0] == $model' \
+            >/dev/null <<< "$REVIEW_MODEL_ROUTE_JSON"
+          printf '%s\n' "$REVIEW_MODEL_ROUTE_JSON" > "$metrics/model-route.json"
           chmod 0600 "$metrics"/*
 
       - name: Download sealed review handoff
@@ -845,6 +871,7 @@ jobs:
           EXPECTED_FULL_DIFF_SHA256: ${{ needs.opencode-prepare.outputs.full_diff_sha256 }}
           EXPECTED_DIFF_MODE: ${{ needs.opencode-prepare.outputs.diff_mode }}
           EXPECTED_BUDGET_CHECKPOINT_SHA256: ${{ needs.opencode-prepare.outputs.budget_checkpoint_sha256 }}
+          EXPECTED_MODEL_ROUTE_JSON: ${{ needs.opencode-prepare.outputs.model_route_json }}
         run: |
           set -euo pipefail
           [[ "$HANDOFF_ARTIFACT_DIGEST" =~ ^[0-9a-f]{64}$ ]]
@@ -870,8 +897,13 @@ jobs:
           handoff = json.loads(handoff_path.read_text(encoding="ascii"))
           checkpoint = json.loads(checkpoint_path.read_text(encoding="ascii"))
           expected_hash = os.environ["EXPECTED_BUDGET_CHECKPOINT_SHA256"]
+          expected_model_route = json.loads(os.environ["EXPECTED_MODEL_ROUTE_JSON"])
           if (
-              handoff.get("allow_invocation") is not True
+              not isinstance(expected_model_route, list)
+              or len(expected_model_route) != 1
+              or not isinstance(expected_model_route[0], str)
+              or re.fullmatch(r"zai-coding-plan/[A-Za-z0-9][A-Za-z0-9._-]{0,127}", expected_model_route[0]) is None
+              or handoff.get("allow_invocation") is not True
               or handoff.get("budget_decision") != "claimed"
               or handoff.get("budget_checkpoint_sha256") != expected_hash
               or handoff.get("attempt_head") != os.environ["EXPECTED_HEAD_SHA"]
@@ -899,7 +931,7 @@ jobs:
               or claim.get("run_attempt") != int(os.environ["GITHUB_RUN_ATTEMPT"])
               or claim.get("head_sha") != handoff["attempt_head"]
               or claim.get("full_diff_sha256") != handoff["full_diff_sha256"]
-              or claim.get("model_route") != ["zai-coding-plan/glm-5.3"]
+              or claim.get("model_route") != expected_model_route
               or claim.get("effort") != "final-review/default"
               or claim.get("call_count") != 0
               or claim.get("elapsed_seconds") != 0
@@ -946,6 +978,7 @@ jobs:
           OPENCODE_PURE: 'true'
           OPENCODE_DISABLE_PROJECT_CONFIG: 'true'
           OPENCODE_CONFIG_CONTENT: '{"share":"disabled","snapshot":false,"permission":{"*":"deny"}}'
+          REVIEW_MODEL: ${{ needs.opencode-prepare.outputs.model }}
           MODEL_HANDOFF: ${{ runner.temp }}/opencode-model-handoff
           CANDIDATE_NONCE: ${{ needs.opencode-prepare.outputs.candidate_nonce }}
           PROMPT: |
@@ -1144,7 +1177,7 @@ jobs:
               ZHIPU_API_KEY="$ZHIPU_API_KEY" OPENCODE_PURE="$OPENCODE_PURE" \
               OPENCODE_DISABLE_PROJECT_CONFIG="$OPENCODE_DISABLE_PROJECT_CONFIG" \
               OPENCODE_CONFIG_CONTENT="$OPENCODE_CONFIG_CONTENT" \
-              opencode run --model zai-coding-plan/glm-5.3 --format json "$@" \
+              opencode run --model "$REVIEW_MODEL" --format json "$@" \
               < "$prompt_path" > "$output_path"
           }
 
@@ -3187,6 +3220,7 @@ jobs:
           FULL_DIFF_SHA256: ${{ needs.opencode-prepare.outputs.full_diff_sha256 }}
           DIFF_MODE: ${{ needs.opencode-prepare.outputs.diff_mode }}
           CLAIM_CHECKPOINT_SHA256: ${{ needs.opencode-prepare.outputs.budget_checkpoint_sha256 }}
+          EXPECTED_MODEL_ROUTE_JSON: ${{ needs.opencode-prepare.outputs.model_route_json }}
         run: |
           set -euo pipefail
           umask 077
@@ -3241,7 +3275,7 @@ jobs:
               model_route = json.loads(route_path.read_text(encoding="ascii"))
           except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
               raise SystemExit("invalid model route") from error
-          if model_route != ["zai-coding-plan/glm-5.3"]:
+          if model_route != json.loads(os.environ["EXPECTED_MODEL_ROUTE_JSON"]):
               raise SystemExit("invalid model route")
           if call_count > 2:
               raise SystemExit("OpenCode call counter exceeded hard cap")
@@ -3885,7 +3919,7 @@ jobs:
               GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
               GIT_ASKPASS: '/bin/false', SSH_ASKPASS: '/bin/false', GIT_EXTERNAL_DIFF: '',
             };
-            let before, sealedEvidence, handoff;
+            let before, sealedEvidence, handoff, authenticatedModelRoute;
             let dismissedFindingIds = new Set();
             try {
               const { data: artifact } = await github.rest.actions.getArtifact({
@@ -4006,16 +4040,19 @@ jobs:
                   && item.run_attempt === handoff.run_attempt
                   && item.head_sha === attemptHead
                   && item.full_diff_sha256 === fullDiffSha256) : [];
+              const validModelRoute = (route) => Array.isArray(route) && route.length === 1
+                && typeof route[0] === 'string'
+                && /^zai-coding-plan\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(route[0]);
               if (budgetAllowInvocation) {
                 if (budgetDecision !== 'claimed' || exactClaims.length !== 1
                   || exactClaims[0].status !== 'claimed' || exactClaims[0].outcome !== null
                   || exactClaims[0].stop_reason !== 'claimed'
                   || exactClaims[0].call_count !== 0 || exactClaims[0].elapsed_seconds !== 0
-                  || JSON.stringify(exactClaims[0].model_route)
-                    !== JSON.stringify(['zai-coding-plan/glm-5.3'])
+                  || !validModelRoute(exactClaims[0].model_route)
                   || exactClaims[0].effort !== 'final-review/default') {
                   throw new Error('sealed allowed claim identity mismatch');
                 }
+                authenticatedModelRoute = exactClaims[0].model_route;
               } else if (budgetDecision !== 'authenticated_reuse') {
                 throw new Error('denied budget claim cannot publish schema-2 state');
               }
@@ -4122,7 +4159,7 @@ jobs:
                   || candidateEnvelope.call_count > 2
                   || !nonnegativeInteger(candidateEnvelope.elapsed_seconds)
                   || JSON.stringify(candidateEnvelope.model_route)
-                    !== JSON.stringify(['zai-coding-plan/glm-5.3'])
+                    !== JSON.stringify(authenticatedModelRoute)
                   || !['success', 'failure'].includes(candidateEnvelope.outcome)
                   || !new Set(['none', 'model_job_failed', 'provider_failed',
                     'candidate_contract_failed', 'empty_output', 'call_budget_exhausted',

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from opencode_recovery_fixtures import original_bundle
-from release_fixture_helpers import V189_RELEASE_COMMIT
+from release_fixture_helpers import V189_RELEASE_COMMIT, V192_RELEASE_COMMIT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / ".github/actions/recover-opencode-review/evidence.py"
@@ -32,9 +32,11 @@ def evidence_module(path=MODULE):
     ("workflow_commit", "model"),
     [
         (None, "zai-coding-plan/glm-5.3"),
+        (None, "zai-coding-plan/glm-4.7"),
+        (V192_RELEASE_COMMIT, "zai-coding-plan/glm-5.3"),
         (V189_RELEASE_COMMIT, "zai-coding-plan/glm-4.7"),
     ],
-    ids=("current", "published-v1.89"),
+    ids=("current-default", "current-override", "published-v1.92", "published-v1.89"),
 )
 def test_current_recovery_replays_current_and_previous_workflows(tmp_path, workflow_commit, model):
     from scripts.verify_workflow_release import VerifiedCommitTree
@@ -48,9 +50,20 @@ def test_current_recovery_replays_current_and_previous_workflows(tmp_path, workf
         else (ROOT / workflow_path).read_text()
     )
     result = module.validate_evidence(module.RecoveryTarget(**bundle["target"]), bundle, bundle["workspace"])
+    assert result.request.model_route == (model,)
     assert result.request.call_count == 1
     assert result.request.elapsed_seconds == 45
     assert result.canonical_body == bundle["canonical_comment"]["body"]
+
+
+def test_consumer_model_override_must_match_original_claim(tmp_path):
+    module = evidence_module()
+    bundle = original_bundle(tmp_path, ledger_schema=2, model="zai-coding-plan/glm-4.7")
+    bundle["workflow_source"] = (ROOT / ".github/workflows/opencode-auto-review.yml").read_text()
+    _rewrite_payload(bundle, "candidate", "candidate.json",
+                     lambda candidate: candidate.update(model_route=["zai-coding-plan/glm-5.3"]))
+    with pytest.raises(module.RecoveryError):
+        module.validate_evidence(module.RecoveryTarget(**bundle["target"]), bundle, bundle["workspace"])
 
 
 def test_published_v187_evidence_replays_published_v187_workflow(

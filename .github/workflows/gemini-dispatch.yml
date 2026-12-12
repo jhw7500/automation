@@ -406,8 +406,8 @@ jobs:
       - name: Resolve Gemini review fallback route
         id: gemini_review_fallback_route
         env:
-          PRIMARY_MODEL: '${{ vars.GEMINI_MODEL }}'
-          FALLBACK_MODEL: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          PRIMARY_MODEL: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
+          FALLBACK_MODEL: '${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
         run: |
           set -euo pipefail
           enabled=false
@@ -542,7 +542,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           settings: |-
@@ -599,8 +599,8 @@ jobs:
         env:
           GITHUB_TOKEN: '${{ steps.auth.outputs.token }}'
           ISSUE_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
-          PRIMARY_MODEL: '${{ vars.GEMINI_MODEL }}'
-          FALLBACK_MODEL: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          PRIMARY_MODEL: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
+          FALLBACK_MODEL: '${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
           ERRORS: '${{ steps.gemini_review_primary.outputs.error }}'
           PRIMARY_OUTCOME: '${{ steps.gemini_review_primary.outcome }}'
           REPOSITORY: '${{ github.repository }}'
@@ -640,7 +640,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-review'
           settings: |-
@@ -664,7 +664,7 @@ jobs:
 
             **Repository:** ${{ github.repository }}
             **PR/Issue:** #${{ github.event.pull_request.number || github.event.issue.number }}
-            **Model:** ${{ vars.GEMINI_FALLBACK_MODEL }}
+            **Model:** ${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}
             **Reviewed SHA:** ${{ needs.dispatch.outputs.reviewed_sha }}
 
             **Diff range:** ${{ steps.review_diff.outputs.diff_range }}
@@ -698,11 +698,11 @@ jobs:
         if: always()
         env:
           PRIMARY_OUTCOME: '${{ steps.gemini_review_primary.outcome }}'
-          PRIMARY_MODEL: '${{ vars.GEMINI_MODEL }}'
+          PRIMARY_MODEL: '${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}'
           PRIMARY_RESPONSE: '${{ steps.gemini_review_primary.outputs.summary }}'
           PRIMARY_ERRORS: '${{ steps.gemini_review_primary.outputs.error }}'
           FALLBACK_OUTCOME: '${{ steps.gemini_review_fallback.outcome }}'
-          FALLBACK_MODEL: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          FALLBACK_MODEL: '${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
           FALLBACK_RESPONSE: '${{ steps.gemini_review_fallback.outputs.summary }}'
           FALLBACK_ERRORS: '${{ steps.gemini_review_fallback.outputs.error }}'
           DIFF_READY: '${{ steps.review_diff.outputs.diff_ready }}'
@@ -1076,7 +1076,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_CHAT_MODEL || vars.GEMINI_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-invoke'
           settings: |-
@@ -1096,12 +1096,12 @@ jobs:
           prompt: '/gemini-invoke'
 
       - name: Log primary model failure (invoke)
-        if: contains(fromJSON('["failure","cancelled","timed_out"]'), steps.gemini_invoke_primary.outcome) && vars.GEMINI_FALLBACK_MODEL != ''
+        if: contains(fromJSON('["failure","cancelled","timed_out"]'), steps.gemini_invoke_primary.outcome) && (vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL) != ''
         env:
           GITHUB_TOKEN: '${{ steps.auth.outputs.token }}'
           ISSUE_NUMBER: '${{ github.event.pull_request.number || github.event.issue.number }}'
-          PRIMARY_MODEL: '${{ vars.GEMINI_MODEL }}'
-          FALLBACK_MODEL: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          PRIMARY_MODEL: '${{ vars.GEMINI_CHAT_MODEL || vars.GEMINI_MODEL }}'
+          FALLBACK_MODEL: '${{ vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
           ERRORS: '${{ steps.gemini_invoke_primary.outputs.error }}'
           PRIMARY_OUTCOME: '${{ steps.gemini_invoke_primary.outcome }}'
           REPOSITORY: '${{ github.repository }}'
@@ -1124,7 +1124,7 @@ jobs:
 
       - name: Run Gemini CLI (fallback)
         id: gemini_invoke_fallback
-        if: contains(fromJSON('["failure","cancelled","timed_out"]'), steps.gemini_invoke_primary.outcome) && vars.GEMINI_FALLBACK_MODEL != ''
+        if: contains(fromJSON('["failure","cancelled","timed_out"]'), steps.gemini_invoke_primary.outcome) && (vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL) != ''
         uses: google-github-actions/run-gemini-cli@v0
         env:
           TITLE: '${{ github.event.pull_request.title || github.event.issue.title }}'
@@ -1139,7 +1139,7 @@ jobs:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION }}'
           gemini_debug: "${{ vars.GEMINI_DEBUG == 'true' || vars.ACTIONS_STEP_DEBUG == 'true' }}"
-          gemini_model: '${{ vars.GEMINI_FALLBACK_MODEL }}'
+          gemini_model: '${{ vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS }}'
           workflow_name: 'gemini-invoke'
           settings: |-

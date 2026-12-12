@@ -885,13 +885,84 @@ therefore travel together at the immutable automation commit selected by the cal
 verification requires both regular `100644` action files for `v1.45+` and rejects a workflow
 dependency without that inventory; the historical `v1.44` inventory remains unchanged.
 
+### Testing a different model (v1.93+)
+
+Set an Actions **repository variable** on the repository that calls the shared
+workflow. An override applies to subsequent eligible runs using that workflow.
+Removing it restores the configured default. Existing callers pinned to an older
+automation commit keep that commit's model selection behavior.
+
+| Path | Repository variable | Default when the override is empty |
+|---|---|---|
+| Claude managed review | `CLAUDE_REVIEW_MODEL` | `workflows.claude-code-review.model` in `.github/workflow-config.yml` |
+| Claude interactive mention | `CLAUDE_CHAT_MODEL` | `claude.model` in that file, then the Claude Action default |
+| Gemini review | `GEMINI_REVIEW_MODEL`, `GEMINI_REVIEW_FALLBACK_MODEL` | Existing `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` and then the corresponding workflow defaults |
+| Gemini conversation | `GEMINI_CHAT_MODEL`, `GEMINI_CHAT_FALLBACK_MODEL` | Existing `GEMINI_MODEL` and `GEMINI_FALLBACK_MODEL`. The fallback applies to dispatch routes that already retry. |
+| OpenCode managed review | `OPENCODE_REVIEW_MODEL` | `zai-coding-plan/glm-5.3` |
+| OpenCode interactive mention | `OPENCODE_CHAT_MODEL` | `zai-coding-plan/glm-5.3` |
+| Codex manual comparison | `CODEX_REVIEW_MODEL` | Required for this workflow |
+
+For example, in a consumer that has adopted the v1.93 caller, record any current
+override before setting a temporary one:
+
+```sh
+gh variable list --repo OWNER/REPO
+gh variable set CLAUDE_REVIEW_MODEL --repo OWNER/REPO --body claude-sonnet-5
+```
+
+After the test, restore the previous value, or run
+`gh variable delete CLAUDE_REVIEW_MODEL --repo OWNER/REPO` if it was previously unset.
+
+OpenCode expects a full model identifier from the Z.AI Coding Plan provider. For
+a same-commit managed-review comparison, set the review variable, run the
+provider's existing authorized same-head override against that PR, and check the
+finalized model route and call count. Ordinary same-head requests can reuse the
+previous review. Restore the variable when the comparison is complete. Model
+selection does not enable a disabled workflow or expand its invocation budget.
+
+#### Comparing Codex models on a pull request
+
+The hosted `@codex review` App manages its own model. For an explicit model
+comparison in automation, set `CODEX_REVIEW_MODEL` and provide the
+`OPENAI_API_KEY` Actions secret. Dispatch from the default branch against an open
+PR in the same repository. The run summary records the model, reviewed commit,
+and findings. Repeat with a different model and compare runs with the same SHA.
+
+```sh
+gh workflow run codex-model-review.yml --repo jhw7500/automation --ref main -f pr_number=PR_NUMBER
+```
+
+A consumer can add this manual caller to its default branch. Replace
+`RELEASE_COMMIT` with the verified 40-character release SHA.
+
+```yaml
+name: Codex model comparison
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number
+        type: number
+        required: true
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: jhw7500/automation/.github/workflows/codex-model-review.yml@RELEASE_COMMIT
+    with:
+      pr_number: ${{ inputs.pr_number }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
+
 ### Claude free-form reviews (v1.91+)
 
 The v1.91 pilot is restricted to `jhw7500/automation`. Starting with v1.92,
 consumer repositories can pin the managed Claude review caller to the release
 commit and set `workflows.claude-code-review.model` in their own
 `.github/workflow-config.yml`. When a review is enabled and requested, the model must be a nonempty string. For Sonnet 5
-use `claude-sonnet-5`. The interactive `claude.model` is configured separately.
+use `claude-sonnet-5`. For v1.93 and later, the review variable above can supply the model instead.
 Publishing the release leaves existing consumer SHA pins in place.
 
 For a live test, first land the caller on the consumer's default branch, then review
@@ -1968,8 +2039,8 @@ records the actual model route, effort, call unit/count, elapsed seconds, outcom
 stop reason, and at most eight active `RVW-<12hex>` IDs. Claude records its
 configured/default model with `final-review/default`; Gemini records every attempted
 primary/fallback model and its configured thinking level. Starting with v1.90,
-OpenCode records `zai-coding-plan/glm-5.3` with `final-review/default`. The automatic
-review and interactive command workflows both use this model. Provider failure
+OpenCode records `zai-coding-plan/glm-5.3` with `final-review/default`. In v1.93 and later, the automatic
+review records its selected Z.AI model. The interactive command can select a different model. Provider failure
 never falls back to a different reviewer.
 
 Every claim/refusal and finalization writes a deterministic checkpoint. Artifact names

@@ -362,6 +362,7 @@ def test_actionlint_has_exact_compatibility_exception_for_every_self_action():
     missing: dict[str, list[str]] = {}
     for name in (
         "claude-code-review.yml",
+        "codex-model-review.yml",
         "gemini-auto-review.yml",
         "opencode-auto-review.yml",
     ):
@@ -1582,6 +1583,96 @@ def test_claude_budget_model_metadata_is_inert_valid_json(tmp_path):
     assert json.loads(_github_outputs(output)["model_route_json"]) == [configured]
     assert not (tmp_path / "must-not-exist").exists()
     assert "jq -cn --arg model" in step["run"]
+
+
+def test_claude_models_are_route_specific_and_validated_before_cli_arguments():
+    managed = _load("claude-code-review.yml")
+    managed_resolver = _step(
+        managed, "check-enabled", "Resolve Claude model from config"
+    )
+    managed_run = _step(managed, "claude-review", "Run Claude Code Review")
+
+    assert managed_resolver["env"]["MODEL_OVERRIDE"] == (
+        "${{ vars.CLAUDE_REVIEW_MODEL }}"
+    )
+    assert 'dig("workflows", "claude-code-review", "model")' in managed_resolver["run"]
+    assert 'dig("claude", "model")' not in managed_resolver["run"]
+    assert 'model.is_a?(String) && !model.strip.empty?' in managed_resolver["run"]
+    assert r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}" in managed_resolver["run"]
+    assert managed_run["with"]["claude_args"].startswith(
+        "${{ needs.check-enabled.outputs.model && "
+        "format('--model {0} ', needs.check-enabled.outputs.model) || '' }}"
+    )
+
+    interactive = _load("claude.yml")
+    interactive_resolver = _step(
+        interactive, "claude", "Resolve interactive Claude model"
+    )
+    interactive_run = _step(interactive, "claude", "Run Claude Code")
+    assert interactive_resolver["env"]["MODEL_OVERRIDE"] == (
+        "${{ vars.CLAUDE_CHAT_MODEL }}"
+    )
+    assert 'File.file?(ARGV.fetch(0))' in interactive_resolver["run"]
+    assert 'dig("claude", "model")' in interactive_resolver["run"]
+    assert 'configured.nil? || configured.is_a?(String)' in interactive_resolver["run"]
+    assert r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}" in interactive_resolver["run"]
+    assert interactive_run["with"]["claude_args"] == (
+        "${{ steps.model.outputs.model && "
+        "format('--model {0}', steps.model.outputs.model) || '' }}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name", "step_name", "variable"),
+    (
+        (
+            "opencode-auto-review.yml",
+            "check-enabled",
+            "Resolve OpenCode review model",
+            "OPENCODE_REVIEW_MODEL",
+        ),
+        (
+            "opencode.yml",
+            "check-enabled",
+            "Resolve interactive OpenCode model",
+            "OPENCODE_CHAT_MODEL",
+        ),
+    ),
+)
+def test_opencode_model_resolvers_allow_only_zai_coding_plan_models(
+    tmp_path, workflow_name, job_name, step_name, variable
+):
+    step = _step(_load(workflow_name), job_name, step_name)
+    assert step["env"]["MODEL_OVERRIDE"] == f"${{{{ vars.{variable} }}}}"
+    assert "zai-coding-plan/glm-5.3" in step["run"]
+    assert r"^zai-coding-plan/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" in step["run"]
+
+    for index, (model, accepted) in enumerate((
+        (None, True),
+        ("zai-coding-plan/glm-5.3", True),
+        ("zai-coding-plan/glm-next", True),
+        ("--help", False),
+        ("other-provider/glm-5.3", False),
+        ("zai-coding-plan/glm-5.3 --help", False),
+    )):
+        output = tmp_path / f"{workflow_name}-{index}"
+        resolver_env = {**os.environ, "GITHUB_OUTPUT": str(output)}
+        if model is not None:
+            resolver_env["MODEL_OVERRIDE"] = model
+        else:
+            resolver_env.pop("MODEL_OVERRIDE", None)
+        result = subprocess.run(
+            ["bash", "-c", step["run"]],
+            env=resolver_env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert (result.returncode == 0) is accepted, result.stderr
+        if accepted:
+            assert _github_outputs(output)["model"] == (
+                model or "zai-coding-plan/glm-5.3"
+            )
 
 
 def test_claude_budget_stages_workspace_input_and_cleans_it_immediately_after_claim():
@@ -7242,7 +7333,8 @@ def test_dispatch_falls_back_for_every_non_success_primary_outcome():
     workflow = _load("gemini-dispatch.yml")
     invoke_expected = (
         f"contains(fromJSON({RETRYABLE_PRIMARY_OUTCOMES}), "
-        "steps.gemini_invoke_primary.outcome) && vars.GEMINI_FALLBACK_MODEL != ''"
+        "steps.gemini_invoke_primary.outcome) && "
+        "(vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL) != ''"
     )
 
     for name in (
@@ -7996,10 +8088,65 @@ def test_gemini_auto_review_configures_stable_primary_and_fallback_models():
     workflow = _load("gemini-auto-review.yml")
     env = _step(workflow, "gemini-review", "Run Gemini Code Review")["env"]
 
-    assert env["GEMINI_MODEL"] == "${{ vars.GEMINI_MODEL || 'gemini-3.7-flash' }}"
-    assert env["GEMINI_FALLBACK_MODEL"] == (
-        "${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-3.6-flash' }}"
+    assert env["GEMINI_MODEL"] == (
+        "${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL || 'gemini-3.7-flash' }}"
     )
+    assert env["GEMINI_FALLBACK_MODEL"] == (
+        "${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL || 'gemini-3.6-flash' }}"
+    )
+
+
+def test_gemini_model_variables_are_route_specific_with_legacy_fallbacks():
+    review_model = "${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL }}"
+    review_fallback = (
+        "${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}"
+    )
+    chat_model = "${{ vars.GEMINI_CHAT_MODEL || vars.GEMINI_MODEL }}"
+
+    standalone_review = _load("gemini-review.yml")
+    assert _step(
+        standalone_review, "review", "Run Gemini pull request review (primary, attempt 1)"
+    )["with"]["gemini_model"] == review_model
+    assert _step(
+        standalone_review, "review", "Run Gemini pull request review (fallback model)"
+    )["with"]["gemini_model"] == (
+        "${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL || 'gemini-3-flash-preview' }}"
+    )
+
+    dispatch = _load("gemini-dispatch.yml")
+    assert _step(dispatch, "review", "Run Gemini pull request review (primary)")[
+        "with"
+    ]["gemini_model"] == review_model
+    assert _step(dispatch, "review", "Run Gemini pull request review (fallback)")[
+        "with"
+    ]["gemini_model"] == review_fallback
+    assert _step(dispatch, "invoke", "Run Gemini CLI (primary)")["with"][
+        "gemini_model"
+    ] == chat_model
+    assert _step(dispatch, "invoke", "Run Gemini CLI (fallback)")["with"][
+        "gemini_model"
+    ] == "${{ vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}"
+    invoke_fallback = _step(dispatch, "invoke", "Run Gemini CLI (fallback)")
+    assert "vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL" in (
+        invoke_fallback["if"]
+    )
+    invoke_log = _step(dispatch, "invoke", "Log primary model failure (invoke)")
+    assert invoke_log["env"]["FALLBACK_MODEL"] == (
+        "${{ vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL }}"
+    )
+    assert "vars.GEMINI_CHAT_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL" in (
+        invoke_log["if"]
+    )
+    assert _step(dispatch, "triage", "Run Gemini issue analysis")["with"][
+        "gemini_model"
+    ] == "${{ vars.GEMINI_MODEL }}"
+
+    assert _step(_load("gemini-chat.yml"), "gemini-chat", "Run Gemini CLI")["with"][
+        "gemini_model"
+    ] == chat_model
+    assert _step(_load("gemini-invoke.yml"), "invoke", "Run Gemini CLI")["with"][
+        "gemini_model"
+    ] == chat_model
 
 
 @pytest.mark.parametrize(
@@ -9200,7 +9347,7 @@ def test_opencode_budget_claim_is_sealed_before_tokenless_model_job():
         "force-review": "${{ inputs.force_review && 'true' || 'false' }}",
         "input-files-json": "${{ format('[\"{0}/review-full.diff\",\"{0}/review-scope.json\"]', github.workspace) }}",
         "authenticated-review-json": "${{ steps.ctx.outputs.authenticated_review_json }}",
-        "model-route-json": '["zai-coding-plan/glm-5.3"]',
+        "model-route-json": "${{ needs.check-enabled.outputs.model_route_json }}",
         "effort": "final-review/default",
         "max-rounds": "${{ vars.REVIEW_MAX_ROUNDS }}",
         "checkpoint-file": "${{ runner.temp }}/opencode-review-budget-claim.json",
@@ -9271,7 +9418,7 @@ def test_opencode_invocation_budget_guards_every_model_dependency_and_counts_bef
     for durability_gate in ("os.O_EXCL", "os.O_NOFOLLOW", "os.fsync", "os.replace", "os.O_DIRECTORY"):
         assert durability_gate in wrapper
     assert wrapper.index("os.replace(temporary, destination)") < wrapper.index(
-        "opencode run --model zai-coding-plan/glm-5.3"
+        'opencode run --model "$REVIEW_MODEL"'
     )
     assert command.count("run_opencode ") == 2
     assert materialize["if"] == (
@@ -9306,7 +9453,7 @@ def test_opencode_budget_candidate_envelope_is_exact_and_mode_aware():
         assert f'"{field}"' in materialize
     assert "lstat" in materialize and "S_ISREG" in materialize
     assert "0o600" in materialize
-    assert 'model_route != ["zai-coding-plan/glm-5.3"]' in materialize
+    assert 'model_route != json.loads(os.environ["EXPECTED_MODEL_ROUTE_JSON"])' in materialize
     assert 'preserve_rejected(repaired_path, "review-repaired.md")' in materialize
     assert "repaired_path.unlink(missing_ok=True)" in materialize
     assert upload["if"] == (
@@ -9318,6 +9465,9 @@ def test_opencode_budget_candidate_envelope_is_exact_and_mode_aware():
     assert "candidate artifact inventory is not exact" in canonicalize
     assert "candidate claim identity mismatch" in canonicalize
     assert "candidate metrics mismatch" in canonicalize
+    assert "let before, sealedEvidence, handoff, authenticatedModelRoute;" in canonicalize
+    assert "authenticatedModelRoute = exactClaims[0].model_route;" in canonicalize
+    assert "JSON.stringify(authenticatedModelRoute)" in canonicalize
 
 
 def test_opencode_budget_finalize_uses_only_attested_publication_outcome():
@@ -9519,7 +9669,7 @@ def test_opencode_model_is_tokenless_generic_run_with_exact_candidate_artifact()
     command = model["run"]
     assert "opencode github run" not in command
     assert (
-        'opencode run --model zai-coding-plan/glm-5.3 --format json "$@"'
+        'opencode run --model "$REVIEW_MODEL" --format json "$@"'
     ) in command
     assert "--file review-full.diff --file review-scope.json" not in command
     assert "BEGIN_UNTRUSTED_REVIEW_INPUT_JSON" in command
@@ -9654,6 +9804,8 @@ def _run_opencode_model_step(
         "PROMPT": "initial review prompt",
         "CANDIDATE_NONCE": OPENCODE_CANDIDATE_NONCE,
         "ZHIPU_API_KEY": "provider-test-key",
+        "REVIEW_MODEL": "zai-coding-plan/glm-5.3",
+        "REVIEW_MODEL_ROUTE_JSON": '["zai-coding-plan/glm-5.3"]',
         "OPENCODE_PURE": model["env"]["OPENCODE_PURE"],
         "OPENCODE_DISABLE_PROJECT_CONFIG": model["env"][
             "OPENCODE_DISABLE_PROJECT_CONFIG"
@@ -9777,6 +9929,7 @@ def _run_opencode_materialize_step(tmp_path: Path, model_outcome: str) -> dict[s
         "FULL_DIFF_SHA256": "34" * 32,
         "DIFF_MODE": "full",
         "CLAIM_CHECKPOINT_SHA256": "56" * 32,
+        "EXPECTED_MODEL_ROUTE_JSON": '["zai-coding-plan/glm-5.3"]',
     }
     completed = subprocess.run(
         ["bash", "-c", materialize["run"]],

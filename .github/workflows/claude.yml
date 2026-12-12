@@ -104,6 +104,29 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Resolve interactive Claude model
+        id: model
+        shell: bash
+        env:
+          MODEL_OVERRIDE: ${{ vars.CLAUDE_CHAT_MODEL }}
+        run: |-
+          set -euo pipefail
+          model="$(ruby -ryaml -e '
+            override = ENV.fetch("MODEL_OVERRIDE", "").strip
+            if !override.empty?
+              model = override
+            elsif File.file?(ARGV.fetch(0))
+              configured = YAML.load_file(ARGV.fetch(0)).dig("claude", "model")
+              abort "Invalid interactive Claude model" unless configured.nil? || configured.is_a?(String)
+              model = configured&.strip || ""
+            else
+              model = ""
+            end
+            abort "Invalid interactive Claude model" unless model.empty? || /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/.match?(model)
+            puts model
+          ' .github/workflow-config.yml)"
+          echo "model=${model}" >> "$GITHUB_OUTPUT"
+
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@6bcfb8263aca9b0eab0aba20d96dddd74de2875f # ratchet:anthropics/claude-code-action@v1.0.204
@@ -120,13 +143,11 @@ jobs:
           additional_permissions: |
             actions: read
 
+          claude_args: >-
+            ${{ steps.model.outputs.model && format('--model {0}', steps.model.outputs.model) || '' }}
+
           # Optional: Give a custom prompt to Claude. If this is not specified, Claude will perform the instructions specified in the comment that tagged it.
           # prompt: 'Update the pull request description to include a summary of changes.'
-
-          # Optional: Add claude_args to customize behavior and configuration
-          # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
-          # or https://code.claude.com/docs/en/cli-reference for available options
-          # claude_args: '--allowed-tools Bash(gh pr:*)'
 
   managed-rollout-review:
     needs: [check-enabled, classify-request]

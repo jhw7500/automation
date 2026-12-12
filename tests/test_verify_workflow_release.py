@@ -30,6 +30,7 @@ from release_fixture_helpers import (
     V189_RELEASE_COMMIT,
     V190_RELEASE_COMMIT,
     V191_RELEASE_COMMIT,
+    V192_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -44,6 +45,7 @@ from release_fixture_helpers import (
     restore_pre_v187_commit_audit,
     restore_pre_v191_claude_freeform,
     restore_pre_v192_claude_consumers,
+    restore_pre_v193_model_selection,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -817,6 +819,15 @@ def test_claude_consumer_review_release_boundary():
         assert supports(ref), ref
 
 
+def test_model_selection_variables_release_boundary():
+    supports = release_inventory.release_supports_model_selection_variables
+    assert release_inventory.MODEL_SELECTION_VARIABLES_RELEASE == (1, 93)
+    for ref in ("v1.91", "v1.92", "v1.92.0", "v1.92.1", "v1.92.99"):
+        assert not supports(ref), ref
+    for ref in ("v1.93", "v1.93.0", "v1.93.1", "v1.94"):
+        assert supports(ref), ref
+
+
 def test_v187_immutable_candidate_remains_accepted_after_v188_diagnostics():
     assert release_verifier.verify_commit_content(ROOT, "v1.87", V187_COMMIT) == V187_COMMIT
 
@@ -900,6 +911,40 @@ def test_restore_pre_v192_uses_published_v191_bytes_and_preserves_mutations(tmp_
     mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
     restore_pre_v192_claude_consumers(repo)
     assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+
+def test_restore_pre_v193_uses_published_v192_bytes_and_preserves_mutations(tmp_path):
+    paths = release_fixture_helpers.PRE_V193_MODEL_SELECTION_FILES
+    added_paths = release_fixture_helpers.V193_MODEL_SELECTION_ADDED_FILES
+    repo = tmp_path / "model-selection-release"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V192_RELEASE_COMMIT)
+    for relative in paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+    for relative in added_paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+
+    restore_pre_v193_model_selection(repo)
+
+    for relative in paths:
+        assert (repo / relative).read_bytes() == published.read_file(relative)
+    for relative in added_paths:
+        assert not (repo / relative).exists()
+
+    mutated = repo / paths[0]
+    mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
+    restore_pre_v193_model_selection(repo)
+    assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+    added_mutation = repo / added_paths[0]
+    added_mutation.write_bytes(
+        (ROOT / added_paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n"
+    )
+    restore_pre_v193_model_selection(repo)
+    assert added_mutation.read_bytes().endswith(b"# deliberate fixture mutation\n")
 
 
 def test_fleet_ci_exercises_commit_audit_on_python_310():
@@ -1054,8 +1099,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v192_release_repo(tmp_path):
-    repo = tmp_path / "v192-release"
+def v193_release_repo(tmp_path):
+    repo = tmp_path / "v193-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1071,6 +1116,13 @@ def v192_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.93 model selection variables candidate")
+
+
+@pytest.fixture
+def v192_release_repo(v193_release_repo):
+    repo, _ = v193_release_repo
+    restore_pre_v193_model_selection(repo)
     return repo, commit(repo, "v1.92 Claude consumer review candidate")
 
 
@@ -1171,6 +1223,60 @@ def test_v192_candidate_and_published_v191_bytes_are_mutually_exclusive(
         release_verifier.verify_commit_content(ROOT, "v1.91", V191_RELEASE_COMMIT)
         == V191_RELEASE_COMMIT
     )
+
+
+def test_v193_candidate_and_published_v192_bytes_are_mutually_exclusive(
+    v193_release_repo, v192_release_repo,
+):
+    current_repo, current = v193_release_repo
+    assert release_verifier.verify_commit_content(current_repo, "v1.93", current) == current
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(current_repo, "v1.92", current)
+
+    historical_repo, historical = v192_release_repo
+    assert release_verifier.verify_commit_content(historical_repo, "v1.92", historical) == historical
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(historical_repo, "v1.93", historical)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.92", V192_RELEASE_COMMIT)
+        == V192_RELEASE_COMMIT
+    )
+
+
+def test_v193_rejects_disconnected_opencode_review_model(v193_release_repo):
+    repo, _ = v193_release_repo
+    replace(
+        repo / ".github/workflows/opencode-auto-review.yml",
+        "vars.OPENCODE_REVIEW_MODEL",
+        "vars.OPENCODE_CHAT_MODEL",
+    )
+    candidate = commit(repo, "disconnect OpenCode review model variable")
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="model-selection variable contract is invalid",
+    ):
+        release_verifier.verify_commit_content(repo, "v1.93", candidate)
+
+
+def test_v193_rejects_missing_codex_model_review_workflow(v193_release_repo):
+    repo, _ = v193_release_repo
+    (repo / ".github/workflows/codex-model-review.yml").unlink()
+    candidate = commit(repo, "remove Codex model review workflow")
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(repo, "v1.93", candidate)
+
+
+def test_v192_rejects_codex_model_review_workflow(v192_release_repo):
+    repo, _ = v192_release_repo
+    target = repo / ".github/workflows/codex-model-review.yml"
+    target.write_bytes((ROOT / target.relative_to(repo)).read_bytes())
+    candidate = commit(repo, "add Codex model review before v1.93")
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="Codex model review workflow predates its release line",
+    ):
+        release_verifier.verify_commit_content(repo, "v1.92", candidate)
 
 
 def test_v190_rejects_unsealed_check_workflow_enabled_action(v190_release_repo):

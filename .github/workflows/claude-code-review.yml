@@ -106,12 +106,23 @@ jobs:
       - name: Resolve Claude model from config
         id: model
         if: steps.check.outputs.enabled == 'true' && steps.review_policy.outputs.run-review == 'true'
+        shell: bash
+        env:
+          MODEL_OVERRIDE: ${{ vars.CLAUDE_REVIEW_MODEL }}
         run: |-
+          set -euo pipefail
           model="$(ruby -ryaml -e '
-            config = YAML.load_file(ARGV.fetch(0))
-            model = config.dig("workflows", "claude-code-review", "model")
-            abort "Missing managed Claude review model" unless model.is_a?(String) && !model.strip.empty?
-            puts model.strip
+            override = ENV.fetch("MODEL_OVERRIDE", "").strip
+            if override.empty?
+              config = YAML.load_file(ARGV.fetch(0))
+              model = config.dig("workflows", "claude-code-review", "model")
+              abort "Missing managed Claude review model" unless model.is_a?(String) && !model.strip.empty?
+              model = model.strip
+            else
+              model = override
+            end
+            abort "Invalid managed Claude review model" unless /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/.match?(model)
+            puts model
           ' .github/workflow-config.yml)"
           echo "model=${model}" >> "$GITHUB_OUTPUT"
 
