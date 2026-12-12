@@ -30,6 +30,23 @@ PRE_V178_FILES = (
 V189_RELEASE_COMMIT = "ac73b3308e29ef80d9cb01a92da376732978ba6c"
 V190_RELEASE_COMMIT = "5c522fcdf560e637614203b3faae11d24c67d3a3"
 V191_RELEASE_COMMIT = "6878344b0852c755f13c33e03fb14f9a4ccf24e5"
+V192_RELEASE_COMMIT = "ee2c0e3b0b22f15fb1b68de5bc9f7ae39e357b16"
+PRE_V193_MODEL_SELECTION_FILES = (
+    ".github/workflows/claude.yml",
+    ".github/workflows/claude-code-review.yml",
+    ".github/workflows/gemini-review.yml",
+    ".github/workflows/gemini-auto-review.yml",
+    ".github/workflows/gemini-chat.yml",
+    ".github/workflows/gemini-invoke.yml",
+    ".github/workflows/gemini-dispatch.yml",
+    ".github/workflows/opencode.yml",
+    ".github/workflows/opencode-auto-review.yml",
+    ".github/actions/recover-opencode-review/evidence.py",
+    ".github/actions/recover-opencode-review/replay.js",
+)
+V193_MODEL_SELECTION_ADDED_FILES = (
+    ".github/workflows/codex-model-review.yml",
+)
 PRE_V192_CLAUDE_CONSUMER_FILES = (
     ".github/workflows/claude-code-review.yml",
 )
@@ -40,15 +57,47 @@ PRE_V191_CLAUDE_FREEFORM_FILES = (
 )
 
 
-def restore_pre_v192_claude_consumers(repo: Path) -> None:
-    """Restore authenticated v1.91 automation-only Claude review bytes."""
-    from scripts.verify_workflow_release import V191_RELEASE_SHA256, VerifiedCommitTree
+def restore_pre_v193_model_selection(repo: Path) -> None:
+    """Restore authenticated v1.92 provider model-selection bytes."""
+    from scripts.verify_workflow_release import V192_RELEASE_SHA256, VerifiedCommitTree
 
     root = Path(__file__).resolve().parents[1]
+    for relative in V193_MODEL_SELECTION_ADDED_FILES:
+        path = repo / relative
+        if path.is_file() and path.read_bytes() == (root / relative).read_bytes():
+            path.unlink()
+    tree = None
+    for relative in PRE_V193_MODEL_SELECTION_FILES:
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V192_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V192_RELEASE_SHA256[relative]
+        path.write_bytes(original)
+
+
+def restore_pre_v192_claude_consumers(repo: Path) -> None:
+    """Restore authenticated v1.91 automation-only Claude review bytes."""
+    from scripts.verify_workflow_release import (
+        V191_RELEASE_SHA256,
+        V192_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    restore_pre_v193_model_selection(repo)
     tree = None
     for relative in PRE_V192_CLAUDE_CONSUMER_FILES:
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        if (
+            payload != (root / relative).read_bytes()
+            and hashlib.sha256(payload).hexdigest() != V192_RELEASE_SHA256[relative]
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V191_RELEASE_COMMIT)
@@ -98,6 +147,7 @@ def restore_pre_v190_release(repo: Path) -> None:
         V189_CLAUDE_CHECK_WORKFLOW_ENABLED_ACTION,
         V189_OPENCODE_MODEL,
         V189_RELEASE_SHA256,
+        V192_RELEASE_SHA256,
         VerifiedCommitTree,
     )
     from scripts.workflow_release_inventory import CHECK_WORKFLOW_ENABLED_ROOT
@@ -125,7 +175,14 @@ def restore_pre_v190_release(repo: Path) -> None:
     for name in ("evidence.py", "replay.js"):
         relative = f".github/actions/recover-opencode-review/{name}"
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        if (
+            payload != (root / relative).read_bytes()
+            and hashlib.sha256(payload).hexdigest()
+                != V192_RELEASE_SHA256[relative]
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V189_RELEASE_COMMIT)
@@ -137,12 +194,14 @@ def restore_pre_v190_release(repo: Path) -> None:
 def _matches_v189_or_current_release_bytes(
     root: Path, relative: str, payload: bytes,
 ) -> bool:
-    from scripts.verify_workflow_release import V189_RELEASE_SHA256
+    from scripts.verify_workflow_release import V189_RELEASE_SHA256, V192_RELEASE_SHA256
 
     return (
         payload == (root / relative).read_bytes()
         or hashlib.sha256(payload).hexdigest()
         == V189_RELEASE_SHA256.get(relative)
+        or hashlib.sha256(payload).hexdigest()
+        == V192_RELEASE_SHA256.get(relative)
     )
 
 

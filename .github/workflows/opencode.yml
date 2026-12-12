@@ -24,6 +24,7 @@ jobs:
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
       safe_pr: ${{ steps.pr_scope.outputs.safe_pr }}
+      model: ${{ steps.model.outputs.model }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +37,21 @@ jobs:
         with:
           workflow-name: opencode
           force-run: ${{ inputs.force_run && 'true' || 'false' }}
+
+      - name: Resolve interactive OpenCode model
+        id: model
+        if: steps.check.outputs.enabled == 'true'
+        shell: bash
+        env:
+          MODEL_OVERRIDE: ${{ vars.OPENCODE_CHAT_MODEL }}
+        run: |
+          set -euo pipefail
+          model="${MODEL_OVERRIDE:-zai-coding-plan/glm-5.3}"
+          [[ "$model" =~ ^zai-coding-plan/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
+            echo 'Invalid interactive OpenCode model' >&2
+            exit 1
+          }
+          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
 
       - name: Verify same-repository PR
         id: pr_scope
@@ -112,7 +128,7 @@ jobs:
           ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           USE_GITHUB_TOKEN: 'true'
-          MODEL: zai-coding-plan/glm-5.3
+          MODEL: ${{ needs.check-enabled.outputs.model }}
 
   skipped:
     name: Workflow Skipped

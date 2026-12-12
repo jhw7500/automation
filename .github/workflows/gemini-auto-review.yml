@@ -453,7 +453,7 @@ jobs:
         if: ${{ always() && steps.pr-details.outcome == 'success' }}
         shell: bash
         env:
-          PRIMARY_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.7-flash' }}
+          PRIMARY_MODEL: ${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL || 'gemini-3.7-flash' }}
           THINKING_LEVEL: ${{ vars.GEMINI_THINKING_LEVEL || 'medium' }}
         run: |
           set -euo pipefail
@@ -698,8 +698,8 @@ jobs:
         if: ${{ steps.reset-gemini-artifacts.outcome == 'success' && steps.prepare-diff.outputs.diff-ready == 'true' && steps.prepare-diff.outputs.diff-mode != 'unchanged' && steps.review-budget-claim.outputs.allow-invocation == 'true' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.7-flash' }}
-          GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_FALLBACK_MODEL || 'gemini-3.6-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_REVIEW_MODEL || vars.GEMINI_MODEL || 'gemini-3.7-flash' }}
+          GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_REVIEW_FALLBACK_MODEL || vars.GEMINI_FALLBACK_MODEL || 'gemini-3.6-flash' }}
           GEMINI_THINKING_LEVEL: ${{ vars.GEMINI_THINKING_LEVEL || 'medium' }}
           GEMINI_DIFF_INPUT_CHARS: ${{ vars.GEMINI_DIFF_INPUT_CHARS || '900000' }}
           GEMINI_REVIEW_PROCESS_TIMEOUT: '450'
