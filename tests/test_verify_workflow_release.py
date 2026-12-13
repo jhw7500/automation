@@ -31,6 +31,7 @@ from release_fixture_helpers import (
     V190_RELEASE_COMMIT,
     V191_RELEASE_COMMIT,
     V192_RELEASE_COMMIT,
+    V193_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -46,6 +47,7 @@ from release_fixture_helpers import (
     restore_pre_v191_claude_freeform,
     restore_pre_v192_claude_consumers,
     restore_pre_v193_model_selection,
+    restore_pre_v194_claude_effort,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -828,6 +830,15 @@ def test_model_selection_variables_release_boundary():
         assert supports(ref), ref
 
 
+def test_claude_effort_selection_release_boundary():
+    supports = release_inventory.release_supports_claude_effort_selection
+    assert release_inventory.CLAUDE_EFFORT_SELECTION_RELEASE == (1, 94)
+    for ref in ("v1.92", "v1.93", "v1.93.0", "v1.93.1", "v1.93.99"):
+        assert not supports(ref), ref
+    for ref in ("v1.94", "v1.94.0", "v1.94.1", "v1.95"):
+        assert supports(ref), ref
+
+
 def test_v187_immutable_candidate_remains_accepted_after_v188_diagnostics():
     assert release_verifier.verify_commit_content(ROOT, "v1.87", V187_COMMIT) == V187_COMMIT
 
@@ -945,6 +956,26 @@ def test_restore_pre_v193_uses_published_v192_bytes_and_preserves_mutations(tmp_
     )
     restore_pre_v193_model_selection(repo)
     assert added_mutation.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+
+def test_restore_pre_v194_uses_published_v193_bytes_and_preserves_mutations(tmp_path):
+    paths = release_fixture_helpers.PRE_V194_CLAUDE_EFFORT_FILES
+    repo = tmp_path / "claude-effort-release"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V193_RELEASE_COMMIT)
+    for relative in paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+
+    restore_pre_v194_claude_effort(repo)
+
+    for relative in paths:
+        assert (repo / relative).read_bytes() == published.read_file(relative)
+
+    mutated = repo / paths[0]
+    mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
+    restore_pre_v194_claude_effort(repo)
+    assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
 
 
 def test_fleet_ci_exercises_commit_audit_on_python_310():
@@ -1099,8 +1130,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v193_release_repo(tmp_path):
-    repo = tmp_path / "v193-release"
+def v194_release_repo(tmp_path):
+    repo = tmp_path / "v194-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1116,6 +1147,13 @@ def v193_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.94 Claude effort selection candidate")
+
+
+@pytest.fixture
+def v193_release_repo(v194_release_repo):
+    repo, _ = v194_release_repo
+    restore_pre_v194_claude_effort(repo)
     return repo, commit(repo, "v1.93 model selection variables candidate")
 
 
@@ -1242,6 +1280,95 @@ def test_v193_candidate_and_published_v192_bytes_are_mutually_exclusive(
         release_verifier.verify_commit_content(ROOT, "v1.92", V192_RELEASE_COMMIT)
         == V192_RELEASE_COMMIT
     )
+
+
+def test_v194_candidate_and_published_v193_bytes_are_mutually_exclusive(
+    v194_release_repo, v193_release_repo,
+):
+    current_repo, current = v194_release_repo
+    assert release_verifier.verify_commit_content(current_repo, "v1.94", current) == current
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(current_repo, "v1.93", current)
+
+    historical_repo, historical = v193_release_repo
+    assert release_verifier.verify_commit_content(historical_repo, "v1.93", historical) == historical
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(historical_repo, "v1.94", historical)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.93", V193_RELEASE_COMMIT)
+        == V193_RELEASE_COMMIT
+    )
+
+
+@pytest.mark.parametrize(
+    ("relative", "old", "new"),
+    (
+        (
+            ".github/workflows/claude.yml",
+            "vars.CLAUDE_CHAT_EFFORT",
+            "vars.CLAUDE_REVIEW_EFFORT",
+        ),
+        (
+            ".github/workflows/claude-code-review.yml",
+            "vars.CLAUDE_REVIEW_EFFORT",
+            "vars.CLAUDE_CHAT_EFFORT",
+        ),
+        (
+            ".github/workflows/claude-code-review.yml",
+            "format('final-review/{0}'",
+            "format('review/{0}'",
+        ),
+    ),
+)
+def test_v194_rejects_mutated_claude_effort_contract(
+    v194_release_repo, relative, old, new,
+):
+    repo, _ = v194_release_repo
+    replace(repo / relative, old, new, count=1)
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="Claude effort-selection contract is invalid",
+    ):
+        release_verifier.require_claude_effort_selection(repo, "v1.94")
+
+
+def test_v193_rejects_v194_claude_action_pin(v193_release_repo):
+    repo, _ = v193_release_repo
+    documents = {}
+    for filename in ("claude-code-review.yml", "claude.yml"):
+        path = repo / ".github/workflows" / filename
+        replace(
+            path,
+            "anthropics/claude-code-action@6bcfb8263aca9b0eab0aba20d96dddd74de2875f",
+            "anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23",
+            count=1,
+        )
+        documents[filename] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="Claude Code action is not the approved immutable commit",
+    ):
+        release_verifier._verify_claude_code_action_pin("v1.93", documents)
+
+
+def test_v194_rejects_v193_claude_action_pin(v194_release_repo):
+    repo, _ = v194_release_repo
+    documents = {}
+    for filename in ("claude-code-review.yml", "claude.yml"):
+        path = repo / ".github/workflows" / filename
+        replace(
+            path,
+            "anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23",
+            "anthropics/claude-code-action@6bcfb8263aca9b0eab0aba20d96dddd74de2875f",
+            count=1,
+        )
+        documents[filename] = yaml.safe_load(path.read_text(encoding="utf-8"))
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="Claude Code action is not the approved immutable commit",
+    ):
+        release_verifier._verify_claude_code_action_pin("v1.94", documents)
 
 
 def test_v193_rejects_disconnected_opencode_review_model(v193_release_repo):
@@ -2445,6 +2572,7 @@ def current_release_repo(tmp_path: Path) -> tuple[Path, str]:
             shutil.copytree(source, target)
         else:
             shutil.copy2(source, target)
+    restore_pre_v194_claude_effort(repo)
     restore_pre_v175_claude_validation(repo)
     restore_pre_v172_opencode_context_budget(repo)
     restore_pre_v171_opencode_dismissals(repo)

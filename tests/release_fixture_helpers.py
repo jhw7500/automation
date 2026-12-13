@@ -31,6 +31,11 @@ V189_RELEASE_COMMIT = "ac73b3308e29ef80d9cb01a92da376732978ba6c"
 V190_RELEASE_COMMIT = "5c522fcdf560e637614203b3faae11d24c67d3a3"
 V191_RELEASE_COMMIT = "6878344b0852c755f13c33e03fb14f9a4ccf24e5"
 V192_RELEASE_COMMIT = "ee2c0e3b0b22f15fb1b68de5bc9f7ae39e357b16"
+V193_RELEASE_COMMIT = "fb561706ccd287f860bf3700c0e12ae56f2ec8ff"
+PRE_V194_CLAUDE_EFFORT_FILES = (
+    ".github/workflows/claude.yml",
+    ".github/workflows/claude-code-review.yml",
+)
 PRE_V193_MODEL_SELECTION_FILES = (
     ".github/workflows/claude.yml",
     ".github/workflows/claude-code-review.yml",
@@ -57,11 +62,33 @@ PRE_V191_CLAUDE_FREEFORM_FILES = (
 )
 
 
-def restore_pre_v193_model_selection(repo: Path) -> None:
-    """Restore authenticated v1.92 provider model-selection bytes."""
-    from scripts.verify_workflow_release import V192_RELEASE_SHA256, VerifiedCommitTree
+def restore_pre_v194_claude_effort(repo: Path) -> None:
+    """Restore authenticated v1.93 Claude model-selection bytes."""
+    from scripts.verify_workflow_release import V193_RELEASE_SHA256, VerifiedCommitTree
 
     root = Path(__file__).resolve().parents[1]
+    tree = None
+    for relative in PRE_V194_CLAUDE_EFFORT_FILES:
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V193_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V193_RELEASE_SHA256[relative]
+        path.write_bytes(original)
+
+
+def restore_pre_v193_model_selection(repo: Path) -> None:
+    """Restore authenticated v1.92 provider model-selection bytes."""
+    from scripts.verify_workflow_release import (
+        V192_RELEASE_SHA256,
+        V193_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    restore_pre_v194_claude_effort(repo)
     for relative in V193_MODEL_SELECTION_ADDED_FILES:
         path = repo / relative
         if path.is_file() and path.read_bytes() == (root / relative).read_bytes():
@@ -69,7 +96,14 @@ def restore_pre_v193_model_selection(repo: Path) -> None:
     tree = None
     for relative in PRE_V193_MODEL_SELECTION_FILES:
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        if (
+            payload != (root / relative).read_bytes()
+            and hashlib.sha256(payload).hexdigest()
+                != V193_RELEASE_SHA256.get(relative)
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V192_RELEASE_COMMIT)

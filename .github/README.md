@@ -191,33 +191,17 @@ prompt: |
   - Additional focus areas
 ```
 
-### Changing Claude Model
+### Changing the Claude model and effort
 
-The Claude model used by `claude-code-review` is read from the consumer
-repository's `.github/workflow-config.yml`. No workflow file edit is required.
+Set Actions variables in the repository that runs the workflow. With v1.93 or
+later, `CLAUDE_REVIEW_MODEL` selects the managed review model and
+`CLAUDE_CHAT_MODEL` selects the interactive mention model. Without an override,
+managed review reads `workflows.claude-code-review.model` in
+`.github/workflow-config.yml`. Interactive mentions read `claude.model` and use
+the Action default if it is empty.
 
-Two scopes are supported (per-workflow wins over shared):
-
-```yaml
-# Shared default for all Claude workflows
-claude:
-  model: "claude-sonnet-4-6"
-
-# Or per-workflow override
-workflows:
-  claude-code-review:
-    model: "claude-opus-4-7"
-```
-
-Supported model IDs:
-
-- `claude-opus-4-7` — Opus 4.7 (deepest reasoning, highest cost)
-- `claude-sonnet-4-6` — Sonnet 4.6 (balanced)
-- `claude-haiku-4-5-20251001` — Haiku 4.5 (fastest, cheapest)
-
-If both keys are empty or omitted, the underlying `anthropics/claude-code-action`
-default is used. Available from automation `v1.29` onward — older trampoline
-pins (`@v1.28` and earlier) ignore the setting.
+With v1.94 or later, `CLAUDE_REVIEW_EFFORT` and `CLAUDE_CHAT_EFFORT` set each
+route's effort independently. See the [consumer contract and Fable/Opus example](../docs/workflows/contracts.md#choosing-claude-effort-v194).
 
 ### Changing Gemini Model
 

@@ -109,6 +109,7 @@ jobs:
         shell: bash
         env:
           MODEL_OVERRIDE: ${{ vars.CLAUDE_CHAT_MODEL }}
+          EFFORT_OVERRIDE: ${{ vars.CLAUDE_CHAT_EFFORT }}
         run: |-
           set -euo pipefail
           model="$(ruby -ryaml -e '
@@ -125,11 +126,17 @@ jobs:
             abort "Invalid interactive Claude model" unless model.empty? || /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/.match?(model)
             puts model
           ' .github/workflow-config.yml)"
+          effort="${EFFORT_OVERRIDE:-}"
+          case "$effort" in
+            ''|low|medium|high|xhigh|max) ;;
+            *) echo 'Invalid interactive Claude effort' >&2; exit 1 ;;
+          esac
           echo "model=${model}" >> "$GITHUB_OUTPUT"
+          echo "effort=${effort}" >> "$GITHUB_OUTPUT"
 
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@6bcfb8263aca9b0eab0aba20d96dddd74de2875f # ratchet:anthropics/claude-code-action@v1.0.204
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # ratchet:anthropics/claude-code-action@v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -144,7 +151,7 @@ jobs:
             actions: read
 
           claude_args: >-
-            ${{ steps.model.outputs.model && format('--model {0}', steps.model.outputs.model) || '' }}
+            ${{ steps.model.outputs.model && format('--model {0} ', steps.model.outputs.model) || '' }}${{ steps.model.outputs.effort && format('--effort {0}', steps.model.outputs.effort) || '' }}
 
           # Optional: Give a custom prompt to Claude. If this is not specified, Claude will perform the instructions specified in the comment that tagged it.
           # prompt: 'Update the pull request description to include a summary of changes.'

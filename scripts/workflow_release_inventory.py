@@ -202,6 +202,7 @@ OPENCODE_GLM_53_RELEASE = (1, 90)
 CLAUDE_FREEFORM_REVIEW_RELEASE = (1, 91)
 CLAUDE_CONSUMER_REVIEW_RELEASE = (1, 92)
 MODEL_SELECTION_VARIABLES_RELEASE = (1, 93)
+CLAUDE_EFFORT_SELECTION_RELEASE = (1, 94)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -442,6 +443,12 @@ def release_supports_model_selection_variables(ref: str) -> bool:
     """Return whether provider routes accept their dedicated model variables."""
 
     return _release_version(ref) >= MODEL_SELECTION_VARIABLES_RELEASE
+
+
+def release_supports_claude_effort_selection(ref: str) -> bool:
+    """Return whether Claude routes select independent effort levels."""
+
+    return _release_version(ref) >= CLAUDE_EFFORT_SELECTION_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(
