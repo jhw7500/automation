@@ -1544,7 +1544,11 @@ def test_claude_budget_claim_is_durable_before_provider_and_every_model_path_is_
             "${{ steps.prepare-review-input.outputs.authenticated_review_json }}"
         ),
         "model-route-json": "${{ steps.claude-budget-config.outputs.model_route_json }}",
-        "effort": "final-review/default",
+        "effort": (
+            "${{ needs.check-enabled.outputs.effort && "
+            "format('final-review/{0}', needs.check-enabled.outputs.effort) "
+            "|| 'final-review/default' }}"
+        ),
         "max-rounds": "${{ vars.REVIEW_MAX_ROUNDS }}",
         "checkpoint-file": "${{ runner.temp }}/claude-review-budget-claim.json",
     }
@@ -1595,6 +1599,9 @@ def test_claude_models_are_route_specific_and_validated_before_cli_arguments():
     assert managed_resolver["env"]["MODEL_OVERRIDE"] == (
         "${{ vars.CLAUDE_REVIEW_MODEL }}"
     )
+    assert managed_resolver["env"]["EFFORT_OVERRIDE"] == (
+        "${{ vars.CLAUDE_REVIEW_EFFORT }}"
+    )
     assert 'dig("workflows", "claude-code-review", "model")' in managed_resolver["run"]
     assert 'dig("claude", "model")' not in managed_resolver["run"]
     assert 'model.is_a?(String) && !model.strip.empty?' in managed_resolver["run"]
@@ -1602,7 +1609,18 @@ def test_claude_models_are_route_specific_and_validated_before_cli_arguments():
     assert managed_run["with"]["claude_args"].startswith(
         "${{ needs.check-enabled.outputs.model && "
         "format('--model {0} ', needs.check-enabled.outputs.model) || '' }}"
+        "${{ needs.check-enabled.outputs.effort && "
+        "format('--effort {0} ', needs.check-enabled.outputs.effort) || '' }}"
     )
+    assert managed["jobs"]["check-enabled"]["outputs"]["effort"] == (
+        "${{ steps.model.outputs.effort }}"
+    )
+    for step_name in ("Claim Claude review budget", "Finalize Claude review budget"):
+        assert _step(managed, "claude-review", step_name)["with"]["effort"] == (
+            "${{ needs.check-enabled.outputs.effort && "
+            "format('final-review/{0}', needs.check-enabled.outputs.effort) "
+            "|| 'final-review/default' }}"
+        )
 
     interactive = _load("claude.yml")
     interactive_resolver = _step(
@@ -1612,14 +1630,104 @@ def test_claude_models_are_route_specific_and_validated_before_cli_arguments():
     assert interactive_resolver["env"]["MODEL_OVERRIDE"] == (
         "${{ vars.CLAUDE_CHAT_MODEL }}"
     )
+    assert interactive_resolver["env"]["EFFORT_OVERRIDE"] == (
+        "${{ vars.CLAUDE_CHAT_EFFORT }}"
+    )
     assert 'File.file?(ARGV.fetch(0))' in interactive_resolver["run"]
     assert 'dig("claude", "model")' in interactive_resolver["run"]
     assert 'configured.nil? || configured.is_a?(String)' in interactive_resolver["run"]
     assert r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}" in interactive_resolver["run"]
     assert interactive_run["with"]["claude_args"] == (
         "${{ steps.model.outputs.model && "
-        "format('--model {0}', steps.model.outputs.model) || '' }}"
+        "format('--model {0} ', steps.model.outputs.model) || '' }}"
+        "${{ steps.model.outputs.effort && "
+        "format('--effort {0}', steps.model.outputs.effort) || '' }}"
     )
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name", "step_name", "configured_model"),
+    (
+        ("claude-code-review.yml", "check-enabled", "Resolve Claude model from config", "review-config"),
+        ("claude.yml", "claude", "Resolve interactive Claude model", "chat-config"),
+    ),
+)
+def test_claude_model_resolvers_validate_optional_effort(
+    tmp_path, workflow_name, job_name, step_name, configured_model
+):
+    step = _step(_load(workflow_name), job_name, step_name)
+    checkout = tmp_path / workflow_name
+    (checkout / ".github").mkdir(parents=True)
+    (checkout / ".github/workflow-config.yml").write_text(
+        "workflows:\n"
+        "  claude-code-review:\n"
+        "    model: review-config\n"
+        "claude:\n"
+        "  model: chat-config\n",
+        encoding="utf-8",
+    )
+
+    def run_resolver(*, cwd, output_name, effort_override, model_override=""):
+        output = cwd / output_name
+        result = subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=cwd,
+            env={
+                **os.environ,
+                "MODEL_OVERRIDE": model_override,
+                "EFFORT_OVERRIDE": effort_override,
+                "GITHUB_OUTPUT": str(output),
+            },
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return result, output
+
+    accepted = ("", "low", "medium", "high", "xhigh", "max")
+    rejected = ("ultra", "HIGH", "high --help", "--effort", " high", "high\nmax")
+    for index, effort in enumerate((*accepted, *rejected)):
+        result, output = run_resolver(
+            cwd=checkout,
+            output_name=f"output-{index}",
+            effort_override=effort,
+        )
+        assert (result.returncode == 0) is (effort in accepted), result.stderr
+        if effort in accepted:
+            assert _github_outputs(output) == {
+                "model": configured_model,
+                "effort": effort,
+            }
+        else:
+            assert not output.exists()
+
+    desired_model, desired_effort = (
+        ("claude-fable-5-2", "high")
+        if job_name == "check-enabled"
+        else ("claude-opus-5-5", "medium")
+    )
+    desired, desired_output = run_resolver(
+        cwd=checkout,
+        output_name="desired-output",
+        model_override=desired_model,
+        effort_override=desired_effort,
+    )
+    assert desired.returncode == 0, desired.stderr
+    assert _github_outputs(desired_output) == {
+        "model": desired_model,
+        "effort": desired_effort,
+    }
+
+    if workflow_name == "claude.yml":
+        without_config = tmp_path / "interactive-without-config"
+        without_config.mkdir()
+        effort_only, effort_only_output = run_resolver(
+            cwd=without_config,
+            output_name="output",
+            effort_override="high",
+        )
+        assert effort_only.returncode == 0, effort_only.stderr
+        assert _github_outputs(effort_only_output) == {"model": "", "effort": "high"}
 
 
 @pytest.mark.parametrize(
@@ -1898,7 +2006,11 @@ def test_claude_budget_finalizes_after_review_state_upsert_and_uploads_both_chec
             "${{ steps.prepare-review-input.outputs.authenticated_review_json }}"
         ),
         "model-route-json": "${{ steps.claude-budget-metrics.outputs.model_route_json }}",
-        "effort": "final-review/default",
+        "effort": (
+            "${{ needs.check-enabled.outputs.effort && "
+            "format('final-review/{0}', needs.check-enabled.outputs.effort) "
+            "|| 'final-review/default' }}"
+        ),
         "actual-call-count": "${{ steps.claude-budget-metrics.outputs.call_count }}",
         "elapsed-seconds": "${{ steps.claude-budget-metrics.outputs.elapsed_seconds }}",
         "outcome": "${{ steps.review-budget-outcome.outputs.outcome }}",

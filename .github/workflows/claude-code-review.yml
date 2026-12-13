@@ -79,6 +79,7 @@ jobs:
       policy_reason: ${{ steps.review_policy.outputs.reason }}
       policy_head: ${{ steps.review_policy.outputs.head-sha }}
       model: ${{ steps.model.outputs.model }}
+      effort: ${{ steps.model.outputs.effort }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,6 +110,7 @@ jobs:
         shell: bash
         env:
           MODEL_OVERRIDE: ${{ vars.CLAUDE_REVIEW_MODEL }}
+          EFFORT_OVERRIDE: ${{ vars.CLAUDE_REVIEW_EFFORT }}
         run: |-
           set -euo pipefail
           model="$(ruby -ryaml -e '
@@ -124,7 +126,13 @@ jobs:
             abort "Invalid managed Claude review model" unless /\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\z/.match?(model)
             puts model
           ' .github/workflow-config.yml)"
+          effort="${EFFORT_OVERRIDE:-}"
+          case "$effort" in
+            ''|low|medium|high|xhigh|max) ;;
+            *) echo 'Invalid managed Claude review effort' >&2; exit 1 ;;
+          esac
           echo "model=${model}" >> "$GITHUB_OUTPUT"
+          echo "effort=${effort}" >> "$GITHUB_OUTPUT"
 
   claude-review:
     needs: check-enabled
@@ -822,7 +830,7 @@ jobs:
           input-files-json: ${{ steps.stage-claude-budget-input.outputs.input_files_json }}
           authenticated-review-json: ${{ steps.prepare-review-input.outputs.authenticated_review_json }}
           model-route-json: ${{ steps.claude-budget-config.outputs.model_route_json }}
-          effort: final-review/default
+          effort: ${{ needs.check-enabled.outputs.effort && format('final-review/{0}', needs.check-enabled.outputs.effort) || 'final-review/default' }}
           checkpoint-file: ${{ runner.temp }}/claude-review-budget-claim.json
           max-rounds: ${{ vars.REVIEW_MAX_ROUNDS }}
 
@@ -906,7 +914,7 @@ jobs:
       - name: Run Claude Code Review
         id: claude-review
         if: ${{ steps.prepare-diff.outputs.diff-ready == 'true' && steps.prepare-diff.outputs.diff-mode != 'unchanged' && steps.review-budget-claim.outputs.allow-invocation == 'true' }}
-        uses: anthropics/claude-code-action@6bcfb8263aca9b0eab0aba20d96dddd74de2875f # ratchet:anthropics/claude-code-action@v1.0.204
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # ratchet:anthropics/claude-code-action@v1.0.298
         env:
           REVIEW_DIFF_FILE: ${{ steps.prepare-diff.outputs.diff-mode == 'delta' && format('{0}/review-delta.diff', runner.temp) || format('{0}/review-full.diff', runner.temp) }}
         with:
@@ -936,7 +944,7 @@ jobs:
 
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
-          # model은 claude_args 로 전달 (claude-code-action v1.0.204 에서 'model' input 미지원)
+          # model과 effort는 claude_args 로 전달한다.
           # Read/Grep/Glob + 단일 파일 Write(claude-review.md)만 허용: 모델은 리뷰 본문을 claude-review.md에
           # 쓰기만 하고, 게시는 아래 'Upsert review comment' 스텝이 sticky 코멘트 제자리 갱신으로
           # 수행한다(라운드마다 새 코멘트가 쌓이지 않음). 모델의 직접 게시(gh pr review)를 제거해
@@ -947,7 +955,7 @@ jobs:
           # 실패했다(v1.32 회귀: PR에 리뷰 미게시). acceptEdits로 허용된 Write(claude-review.md)를 prompt
           # 없이 실행한다. Diff preparation and selection remain workflow-owned.
           claude_args: >-
-            ${{ needs.check-enabled.outputs.model && format('--model {0} ', needs.check-enabled.outputs.model) || '' }}--permission-mode acceptEdits --tools "Read,Grep,Glob,Write" --allowed-tools "Read,Grep,Glob,Write(claude-review.md)"
+            ${{ needs.check-enabled.outputs.model && format('--model {0} ', needs.check-enabled.outputs.model) || '' }}${{ needs.check-enabled.outputs.effort && format('--effort {0} ', needs.check-enabled.outputs.effort) || '' }}--permission-mode acceptEdits --tools "Read,Grep,Glob,Write" --allowed-tools "Read,Grep,Glob,Write(claude-review.md)"
           show_full_output: true  # Enable for debugging (can be set to false in production)
 
       - name: Capture Claude elapsed time
@@ -972,7 +980,7 @@ jobs:
           EXECUTION_CONCLUSION: ${{ steps.claude-review.outputs.conclusion }}
         run: |
           set -euo pipefail
-          # v1.0.204 returns success without a conclusion when preparation skips.
+          # The action returns success without a conclusion when preparation skips.
           # An action failure without a conclusion is uncertain: retain the
           # conservative one-call reservation instead of granting a false refund.
           case "$ACTION_OUTCOME:$EXECUTION_CONCLUSION" in
@@ -1552,7 +1560,7 @@ jobs:
           input-files-json: '[]'
           authenticated-review-json: ${{ steps.prepare-review-input.outputs.authenticated_review_json }}
           model-route-json: ${{ steps.claude-budget-metrics.outputs.model_route_json }}
-          effort: final-review/default
+          effort: ${{ needs.check-enabled.outputs.effort && format('final-review/{0}', needs.check-enabled.outputs.effort) || 'final-review/default' }}
           actual-call-count: ${{ steps.claude-budget-metrics.outputs.call_count }}
           elapsed-seconds: ${{ steps.claude-budget-metrics.outputs.elapsed_seconds }}
           outcome: ${{ steps.review-budget-outcome.outputs.outcome }}

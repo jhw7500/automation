@@ -74,6 +74,7 @@ from scripts.workflow_release_inventory import (
     release_supports_claude_freeform_review,
     release_supports_claude_consumer_review,
     release_supports_model_selection_variables,
+    release_supports_claude_effort_selection,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -105,9 +106,13 @@ EXPECTED_CHECK_WORKFLOW_ENABLED_SHA256 = (
 EXPECTED_CHECK_WORKFLOW_ENABLED_PARSED_SHA256 = (
     "ba9d4d0e67e4b4428cc3a3d5411510e11bfe38b04215394cfd6596cbd9ea7b7d"
 )
-CLAUDE_CODE_ACTION = (
+V193_CLAUDE_CODE_ACTION = (
     "anthropics/claude-code-action@"
     "6bcfb8263aca9b0eab0aba20d96dddd74de2875f"
+)
+CLAUDE_CODE_ACTION = (
+    "anthropics/claude-code-action@"
+    "bbf0250c9672175517039bce8e01e0ec1dfc7b23"
 )
 CACHE_ACTION = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 UPLOAD_ARTIFACT_ACTION = "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
@@ -3602,13 +3607,16 @@ def _verify_claude_code_action_pin(
 ) -> None:
     if _release_version(ref) < (1, 45, 3):
         return
+    approved_action = (
+        CLAUDE_CODE_ACTION
+        if release_supports_claude_effort_selection(ref)
+        else V193_CLAUDE_CODE_ACTION
+    )
     expected_by_workflow = {
-        "claude-code-review.yml": [
-            ("claude-review", "Run Claude Code Review", CLAUDE_CODE_ACTION)
-        ],
-        "claude.yml": [
-            ("claude", "Run Claude Code", CLAUDE_CODE_ACTION)
-        ],
+        "claude-code-review.yml": (
+            "claude-review", "Run Claude Code Review"
+        ),
+        "claude.yml": ("claude", "Run Claude Code"),
     }
     for filename, expected in expected_by_workflow.items():
         workflow = documents.get(filename, {})
@@ -3620,7 +3628,7 @@ def _verify_claude_code_action_pin(
                     "anthropics/claude-code-action@"
                 ):
                     references.append((job_name, step.get("name"), uses))
-        if references != expected:
+        if references != [(*expected, approved_action)]:
             raise ReleaseVerificationError(
                 "Claude Code action is not the approved immutable commit"
             )
@@ -6419,6 +6427,8 @@ def _verify_review_invocation_budget(
                       _load_release_yaml(payload, reject_duplicate_keys=True))
             _fallback_parsed_seal(relative, parsed, ref)
             expected = EXPECTED_CLAUDE_FALLBACK_SHA256[relative]
+            if not release_supports_claude_effort_selection(ref):
+                expected = V193_RELEASE_SHA256.get(relative, expected)
             if not release_supports_model_selection_variables(ref):
                 expected = V192_RELEASE_SHA256.get(relative, expected)
             if not release_supports_claude_consumer_review(ref):
@@ -6702,6 +6712,10 @@ def _verify_review_policy_workflows(documents: dict[str, dict], ref: str) -> Non
             "model": "${{ steps.model.outputs.model }}",
             "model_route_json": "${{ steps.model.outputs.model_route_json }}",
         })
+    if release_supports_claude_effort_selection(ref):
+        contracts["claude-code-review.yml"]["outputs"]["effort"] = (
+            "${{ steps.model.outputs.effort }}"
+        )
     review_mode_input = {
         "description": "Resolved PR review policy",
         "type": "string",
@@ -7970,8 +7984,8 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     "scripts/verify_claude_rollout_fallback.py": "9cbd45ae589006f4264aee148a7b6cfd3abd4d539fe270e18b5e581f0238d702",
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
-    ".github/workflows/claude.yml": "ac010c9f71933fcd0189619ad78e9f112afb0d51fd603519629621c2d47fa2f2",
-    ".github/workflows/claude-code-review.yml": "01f285362f6cbc63501fbecc3ce0f2150554cba1c4e65bd649bc46c5002b1f7f",
+    ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
+    ".github/workflows/claude-code-review.yml": "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
     ".github/workflows/opencode-auto-review.yml": "c1b98ced369810510b761c88c5c27a033c9c64e5c05692a49563b0f56f9a139c",
     ".github/actions/recover-opencode-review/evidence.py": "e32a8251959885310672192de5e54d26f7a3ab6c1fd60113024b11461d040863",
     ".github/actions/recover-opencode-review/replay.js": "fce9de9d87db655c54d7e4ffa5d0d1bacbf6bac0f859b29233f8eb199c590a2e",
@@ -7983,14 +7997,14 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     "scripts/verify_claude_rollout_fallback.py": "60837d9e8d410fa7482f3468f49bdfaa4deba8763978faa02d0481ecae1daf9e",
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
-    ".github/workflows/claude.yml": "8c4b1e415fbdee82b98096d4ac5d58bc40b4ec2df4096111d566d3cf9afcd476",
-    ".github/workflows/claude-code-review.yml": "1a622004aaa48dba24f587308e084c581eda550ee051cefab5fa552a38888d88",
+    ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
+    ".github/workflows/claude-code-review.yml": "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
     ".github/workflows/opencode-auto-review.yml": "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
     ".github/actions/recover-opencode-review/evidence.py": "383aa39a0a626f70e6a0bd9f1dd047cb5399b16f47bf1644f3b2f5a67d82e8e1",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
-    ".github/workflows/claude.yml": "ac010c9f71933fcd0189619ad78e9f112afb0d51fd603519629621c2d47fa2f2",
-    ".github/workflows/claude-code-review.yml": "01f285362f6cbc63501fbecc3ce0f2150554cba1c4e65bd649bc46c5002b1f7f",
+    ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
+    ".github/workflows/claude-code-review.yml": "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
     ".github/workflows/gemini-review.yml": "d8557d1f6ac5f6d1ab07ccd5b3bdd8f4711224a157eb9c162e85dc8b7dd1396f",
     ".github/workflows/gemini-auto-review.yml": "86f6692312dd40cc9d3b456d75da46f2aa18595067a67ee374adca1ea454b9a3",
     ".github/workflows/gemini-chat.yml": "5a957b945c59e74adb7e30cf86c110ace9dd5559e3a387da07e4e3afdd906fc6",
@@ -8001,8 +8015,8 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/codex-model-review.yml": "f8001aa1feb2e94febd9d70138c83a1d74515d1c4b644b7c0b74986805402f2f",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
-    ".github/workflows/claude.yml": "8c4b1e415fbdee82b98096d4ac5d58bc40b4ec2df4096111d566d3cf9afcd476",
-    ".github/workflows/claude-code-review.yml": "1a622004aaa48dba24f587308e084c581eda550ee051cefab5fa552a38888d88",
+    ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
+    ".github/workflows/claude-code-review.yml": "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
     ".github/workflows/gemini-review.yml": "bcd96c84fa7a79ddf531663371e92d262e7670ca5d05f759f97e7c11cefeae94",
     ".github/workflows/gemini-auto-review.yml": "7c4621f5795b202f5c3b9465c63b1a7b04525c61cbbf3b4a52423ccee9370a36",
     ".github/workflows/gemini-chat.yml": "6e436eb8791b50c6c873b6f595bac47c5d7c1333091ef52d35f0194bba006b18",
@@ -8011,6 +8025,14 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
     ".github/workflows/opencode.yml": "d56725f657783aae0b98fda8c8a0c1f4b62e4ed252b33987a189b135e207c8db",
     ".github/workflows/opencode-auto-review.yml": "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
     ".github/workflows/codex-model-review.yml": "3ab8c1b786dacc1c388b62ffd3d269e3c5842236428facfe35f4e031901357b9",
+}
+V193_RELEASE_SHA256 = {
+    ".github/workflows/claude.yml": "ac010c9f71933fcd0189619ad78e9f112afb0d51fd603519629621c2d47fa2f2",
+    ".github/workflows/claude-code-review.yml": "01f285362f6cbc63501fbecc3ce0f2150554cba1c4e65bd649bc46c5002b1f7f",
+}
+V193_RELEASE_PARSED_SHA256 = {
+    ".github/workflows/claude.yml": "8c4b1e415fbdee82b98096d4ac5d58bc40b4ec2df4096111d566d3cf9afcd476",
+    ".github/workflows/claude-code-review.yml": "1a622004aaa48dba24f587308e084c581eda550ee051cefab5fa552a38888d88",
 }
 V192_RELEASE_SHA256 = {
     ".github/workflows/claude.yml": "c8edbbc7e2cf9dc22b12c2d8fc2dcddd4c7c5ebc375415334967ed360f126655",
@@ -8238,6 +8260,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_claude_effort_selection(ref):
+        expected = V193_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_model_selection_variables(ref):
         expected = V192_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_claude_consumer_review(ref):
@@ -8607,10 +8631,13 @@ def verify_claude_rollout_fallback_contract(
         require_budget_schema_two(root, ref)
         require_request_and_receipt_contracts(root, ref)
         require_model_selection_variables(root, ref)
+        require_claude_effort_selection(root, ref)
         for relative in (".github/actions/claude-rollout-fallback/action.yml",
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_claude_effort_selection(ref):
+                expected = V193_RELEASE_SHA256.get(relative, expected)
             if not release_supports_model_selection_variables(ref):
                 expected = V192_RELEASE_SHA256.get(relative, expected)
             if not release_supports_claude_consumer_review(ref):
@@ -8740,17 +8767,27 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
             )
         return
 
+    claude_chat_model_route = (
+        "${{ steps.model.outputs.model && format('--model {0} ', steps.model.outputs.model) || '' }}"
+        if release_supports_claude_effort_selection(ref)
+        else "${{ steps.model.outputs.model && format('--model {0}', steps.model.outputs.model) || '' }}"
+    )
+    claude_review_model_route = (
+        "${{ needs.check-enabled.outputs.model && format('--model {0} ', needs.check-enabled.outputs.model) || '' }}"
+        if release_supports_claude_effort_selection(ref)
+        else "${{ needs.check-enabled.outputs.model && format('--model {0} ', needs.check-enabled.outputs.model) || '' }}--permission-mode acceptEdits"
+    )
     requirements = {
         ".github/workflows/claude.yml": (
             "MODEL_OVERRIDE: ${{ vars.CLAUDE_CHAT_MODEL }}",
             "abort \"Invalid interactive Claude model\" unless model.empty? || /\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\\z/.match?(model)",
-            "${{ steps.model.outputs.model && format('--model {0}', steps.model.outputs.model) || '' }}",
+            claude_chat_model_route,
         ),
         ".github/workflows/claude-code-review.yml": (
             "MODEL_OVERRIDE: ${{ vars.CLAUDE_REVIEW_MODEL }}",
             "config.dig(\"workflows\", \"claude-code-review\", \"model\")",
             "abort \"Invalid managed Claude review model\" unless /\\A[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\\z/.match?(model)",
-            "${{ needs.check-enabled.outputs.model && format('--model {0} ', needs.check-enabled.outputs.model) || '' }}--permission-mode acceptEdits",
+            claude_review_model_route,
         ),
         ".github/workflows/opencode.yml": (
             "MODEL_OVERRIDE: ${{ vars.OPENCODE_CHAT_MODEL }}",
@@ -8844,9 +8881,22 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
         )
     if any(
         hashlib.sha256(payloads[relative]).hexdigest()
-            != EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256[relative]
+            != (
+                V193_RELEASE_SHA256.get(
+                    relative, EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256[relative]
+                )
+                if not release_supports_claude_effort_selection(ref)
+                else EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256[relative]
+            )
         or parsed_digests[relative]
-            != EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256[relative]
+            != (
+                V193_RELEASE_PARSED_SHA256.get(
+                    relative,
+                    EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256[relative],
+                )
+                if not release_supports_claude_effort_selection(ref)
+                else EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256[relative]
+            )
         for relative in requirements
     ):
         raise ReleaseVerificationError(
@@ -8857,6 +8907,53 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
     ]:
         raise ReleaseVerificationError(
             "model-selection variable contract is invalid"
+        )
+
+
+def require_claude_effort_selection(root: Path, ref: str) -> None:
+    """Bind Claude effort overrides to the supported CLI and budget metadata."""
+    if not release_supports_claude_effort_selection(ref):
+        return
+
+    requirements = {
+        ".github/workflows/claude.yml": (
+            "EFFORT_OVERRIDE: ${{ vars.CLAUDE_CHAT_EFFORT }}",
+            "''|low|medium|high|xhigh|max) ;;",
+            "Invalid interactive Claude effort",
+            "echo \"effort=${effort}\" >> \"$GITHUB_OUTPUT\"",
+            "${{ steps.model.outputs.effort && format('--effort {0}', steps.model.outputs.effort) || '' }}",
+        ),
+        ".github/workflows/claude-code-review.yml": (
+            "effort: ${{ steps.model.outputs.effort }}",
+            "EFFORT_OVERRIDE: ${{ vars.CLAUDE_REVIEW_EFFORT }}",
+            "''|low|medium|high|xhigh|max) ;;",
+            "Invalid managed Claude review effort",
+            "echo \"effort=${effort}\" >> \"$GITHUB_OUTPUT\"",
+            "${{ needs.check-enabled.outputs.effort && format('--effort {0} ', needs.check-enabled.outputs.effort) || '' }}",
+            "${{ needs.check-enabled.outputs.effort && format('final-review/{0}', needs.check-enabled.outputs.effort) || 'final-review/default' }}",
+        ),
+    }
+    try:
+        sources = {
+            relative: (root / relative).read_text(encoding="utf-8")
+            for relative in requirements
+        }
+    except (OSError, UnicodeError):
+        raise ReleaseVerificationError(
+            "Claude effort-selection contract is invalid"
+        ) from None
+    if any(
+        fragment not in sources[relative]
+        for relative, fragments in requirements.items()
+        for fragment in fragments
+    ):
+        raise ReleaseVerificationError(
+            "Claude effort-selection contract is invalid"
+        )
+    review = sources[".github/workflows/claude-code-review.yml"]
+    if review.count("format('final-review/{0}'") != 2:
+        raise ReleaseVerificationError(
+            "Claude effort-selection contract is invalid"
         )
 
 

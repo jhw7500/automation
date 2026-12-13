@@ -920,6 +920,29 @@ finalized model route and call count. Ordinary same-head requests can reuse the
 previous review. Restore the variable when the comparison is complete. Model
 selection does not enable a disabled workflow or expand its invocation budget.
 
+#### Choosing Claude effort (v1.94+)
+
+Set the repository variables for the route you want to test. For example, after
+pinning both callers to v1.94 in `claude-config`, these settings request Fable
+5.2 for managed reviews and Opus 5.5 for interactive mentions:
+
+| Route | Model variable and value | Effort variable and value |
+|---|---|---|
+| Managed review | `CLAUDE_REVIEW_MODEL=claude-fable-5-2` | `CLAUDE_REVIEW_EFFORT=high` |
+| Interactive mention | `CLAUDE_CHAT_MODEL=claude-opus-5-5` | `CLAUDE_CHAT_EFFORT=medium` |
+
+Each effort is optional and independent of the model override. An empty or unset
+variable leaves the effort to Claude Code. An explicit value must be one of
+`low`, `medium`, `high`, `xhigh`, or `max`. The route rejects other values
+before invoking Claude. The managed-review budget claim and its final entry
+record the requested effort as `final-review/<level>`, or `final-review/default`
+when the workflow leaves the choice to Claude Code.
+
+Both routes use Claude Code Action v1.0.298, which installs Claude Code 2.1.345.
+The caller's Claude account must have access to the selected model. Fable use
+in an unattended runner can consume usage credits depending on the plan.
+[Claude Code model configuration](https://code.claude.com/docs/en/model-config#fable-and-usage-credits)
+
 #### Comparing Codex models on a pull request
 
 The hosted `@codex review` App manages its own model. For an explicit model
@@ -1108,10 +1131,9 @@ that anchor. A real current line without PR causality is insufficient; a disprov
 `Retracted`, while `Resolved` requires a code change.
 
 Gemini and pre-v1.91 Claude reviews enforce this as a prompt contract over their exclusive prepared artifact.
-The Claude command and review model steps use `anthropics/claude-code-action` v1.0.204 at the
-immutable commit `6bcfb8263aca9b0eab0aba20d96dddd74de2875f`. Moving major tags are not accepted:
-the release gate for v1.45.3 and later requires both exact action references so an upstream CLI
-bump cannot change runner behavior between otherwise identical workflow attempts.
+The release gate for v1.45.3 and later requires both Claude steps to use the exact
+Action commit approved for that release. The v1.93 pin is `6bcfb8263aca9b0eab0aba20d96dddd74de2875f`
+(v1.0.204). The v1.94 pin is `bbf0250c9672175517039bce8e01e0ec1dfc7b23` (v1.0.298).
 OpenCode additionally enforces it in the clean canonicalizer. A candidate must contain exactly one
 `### New findings` section whose body is exactly `None` or one or more `####` finding blocks. Each
 `New findings`, `Still open`, and `Retracted` block needs exactly one canonical one-line JSON anchor,
@@ -2037,7 +2059,8 @@ provider call.
 Finalization runs after canonical publication under `always() && !cancelled()` and
 records the actual model route, effort, call unit/count, elapsed seconds, outcome,
 stop reason, and at most eight active `RVW-<12hex>` IDs. Claude records its
-configured/default model with `final-review/default`; Gemini records every attempted
+configured/default model with `final-review/default` or, from v1.94,
+`final-review/<level>` for an explicit review effort. Gemini records every attempted
 primary/fallback model and its configured thinking level. Starting with v1.90,
 OpenCode records `zai-coding-plan/glm-5.3` with `final-review/default`. In v1.93 and later, the automatic
 review records its selected Z.AI model. The interactive command can select a different model. Provider failure
