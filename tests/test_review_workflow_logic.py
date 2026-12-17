@@ -4687,7 +4687,10 @@ const github = {
       },
       get: async (a) => {
         calls.push(['get-check', a]);
-        return { data: checkRuns.find((item) => item.id === a.check_run_id) };
+        const check = checkRuns.find((item) => item.id === a.check_run_id);
+        const override = fx.checkGetOverrides?.shift();
+        if (fx.headAfterCheckGet) fx.currentHead = fx.headAfterCheckGet;
+        return { data: override ? { ...check, ...override } : check };
       },
     },
     actions: {
@@ -4803,6 +4806,8 @@ def _run_upsert(
     workflow_run_attempts: list[dict] | None = None,
     workflow_run_attempt_sequences: dict[str, list[dict]] | None = None,
     workflow_run_list_responses: list[list[dict]] | None = None,
+    check_get_overrides: list[dict] | None = None,
+    head_after_check_get: str | None = None,
     check_run_list_responses: list[list[dict]] | None = None,
     run_jobs_by_attempt: dict[str, list[dict]] | None = None,
     current_workflow_run: dict | None = None,
@@ -4857,6 +4862,8 @@ def _run_upsert(
         "workflowRunAttempts": workflow_run_attempts,
         "workflowRunAttemptSequences": workflow_run_attempt_sequences or {},
         "workflowRunListResponses": workflow_run_list_responses,
+        "checkGetOverrides": check_get_overrides,
+        "headAfterCheckGet": head_after_check_get,
         "checkRunListResponses": check_run_list_responses,
         "currentWorkflowRun": current_workflow_run,
         "pullRequest": pull_request,
@@ -14656,6 +14663,8 @@ def _run_opencode_canonicalize(
     workflow_run_attempts: list[dict] | None = None,
     workflow_run_attempt_sequences: dict[str, list[dict]] | None = None,
     workflow_run_list_responses: list[list[dict]] | None = None,
+    check_get_overrides: list[dict] | None = None,
+    head_after_check_get: str | None = None,
     check_run_list_responses: list[list[dict]] | None = None,
     run_jobs_by_attempt: dict[str, list[dict]] | None = None,
     current_workflow_run: dict | None = None,
@@ -15070,6 +15079,8 @@ def _run_opencode_canonicalize(
         workflow_run_attempts=workflow_run_attempts,
         workflow_run_attempt_sequences=workflow_run_attempt_sequences,
         workflow_run_list_responses=workflow_run_list_responses,
+        check_get_overrides=check_get_overrides,
+        head_after_check_get=head_after_check_get,
         check_run_list_responses=check_run_list_responses,
         run_jobs_by_attempt=run_jobs_by_attempt,
         current_workflow_run=current_workflow_run,
@@ -15108,6 +15119,70 @@ def _assert_opencode_next_collector(
     assert expected in text
     assert f"previous_sha={state['successful_head']}" in text
     assert f"previous_full_hash={state['full_diff_sha256']}" in text
+
+
+@node_required
+@pytest.mark.parametrize("stale", [
+    {"status": "in_progress", "conclusion": None, "output": {},
+     "external_id": "automation-opencode-pending:example/repo:42:1"},
+    {"output": {"text": None}},
+    {"conclusion": None},
+])
+def test_opencode_attestation_refetch_recovers_pending_receipt(tmp_path, stale):
+    calls = _run_opencode_canonicalize(
+        tmp_path, [], [], outcome="failure", failure_reason="provider_failed",
+        check_get_overrides=[stale],
+    )
+    comment, receipt = _opencode_published_from_calls(calls)
+    assert [c[1]["check_run_id"] for c in calls if c[0] == "get-check"] == [receipt["id"]] * 2
+    assert [c[1]["conclusion"] for c in calls if c[0] == "update-check"] == ["success"]
+    assert len([c for c in calls if c[0] == "create"]) == 1
+    assert not any(c[0] == "delete" for c in calls)
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=tmp_path / "opencode-canonicalize", text=True,
+    ).strip()
+    assert f'"attempt_head":"{head}"' in comment["body"]
+    assert f'"attempt_head":"{head}"' in receipt["output"]["text"]
+    assert ["output", "publication_succeeded", "true"] in calls
+    assert ["output", "review_succeeded", "false"] in calls
+    assert ["output", "failure_reason", "provider_failed"] in calls
+    assert any(c[0] == "warning" and "attestation" in c[1] for c in calls)
+
+
+@node_required
+def test_opencode_attestation_refetch_rejects_head_change_during_retry(tmp_path):
+    calls = _run_opencode_canonicalize(
+        tmp_path, [], [], outcome="failure", expect_error=True,
+        check_get_overrides=[{"conclusion": None}], head_after_check_get="ff" * 20,
+    )
+    assert sum(c[0] == "get-check" for c in calls) == 2
+    assert [c[1]["conclusion"] for c in calls if c[0] == "update-check"] == ["success", "failure"]
+    assert ["output", "publication_succeeded", "true"] not in calls
+
+
+@node_required
+@pytest.mark.parametrize(("override", "field", "reads"), [
+    ({"status": "in_progress"}, "status", 3),
+    ({"output": {"text": ""}}, "output.text", 3),
+    ({"conclusion": "failure"}, "conclusion", 1),
+    ({"head_sha": "ff" * 20}, "head_sha", 1),
+    ({"external_id": "untrusted-value"}, "external_id", 1),
+    ({"app": {"slug": "untrusted-value"}}, "app.slug", 1),
+    ({"output": {"text": "untrusted-value"}}, "output.text", 1),
+])
+def test_opencode_attestation_refetch_rejects_unverified_receipt(tmp_path, override, field, reads):
+    calls = _run_opencode_canonicalize(
+        tmp_path, [], [], outcome="failure", expect_error=True,
+        check_get_overrides=[override] * reads,
+    )
+    assert sum(c[0] == "get-check" for c in calls) == reads
+    assert [c[1]["conclusion"] for c in calls if c[0] == "update-check"] == ["success", "failure"]
+    assert ["output", "publication_succeeded", "true"] not in calls
+    comment, _ = _opencode_published_from_calls(calls)
+    assert [c[1]["comment_id"] for c in calls if c[0] == "delete"] == [comment["id"]]
+    warnings = [c[1] for c in calls if c[0] == "warning"]
+    assert any(field in message for message in warnings)
+    assert all("untrusted-value" not in message for message in warnings)
 
 
 @node_required
@@ -19246,7 +19321,8 @@ def test_opencode_scope_rejects_tampered_prepared_review_artifacts(tmp_path, tam
         tmp_path,
         [],
         [candidate],
-        **({"tamper_manifest": True} if tamper == "manifest" else {"tamper_diff": True}),
+        tamper_manifest=tamper == "manifest",
+        tamper_diff=tamper == "diff",
     )
     state = json.loads(
         re.search(r"<!-- automation-state:(\{.*\}) -->", _single_mutation_body(calls)).group(1)
