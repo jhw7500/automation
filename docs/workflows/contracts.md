@@ -1000,6 +1000,16 @@ triggers and impact. A review with no actionable findings uses the sentence `No 
 The workflow publishes the complete review in its authenticated sticky comment. File references,
 headings, severity labels and JSON-like examples in that body are ordinary Markdown.
 
+Starting with v1.95, the prompt gives Write the absolute workspace path to
+`claude-review.md`, including for reviews with no findings. If validation reports
+`candidate_missing`, a run notice summarizes the Claude execution trace. It reports
+whether a Write attempt was observed and counts denied tools. Denied writes use
+`candidate` for the expected file, `parent` for the same filename one directory up,
+`other` for a different path and `unknown` for a missing path. The notice omits
+raw paths, commands and review content. A missing, unsafe, incomplete or unreadable
+trace, or one over 8 MiB, produces `trace=unavailable`. The notice does not change
+the review outcome, publication rules or budget.
+
 Publication requires successful provider execution, a nonempty UTF-8 regular file of at most 65,536 bytes, a
 current PR head and a comment that fits the existing size limit. The workflow owns the state
 envelope, stale-run checks, failure preservation, unchanged reuse and invocation budget.

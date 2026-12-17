@@ -7988,7 +7988,7 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "cbcf4dd73bfaabaa66e99f5e12e567646f1151a24da76782c0204ec7832e0e1e",
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
-    ".github/workflows/claude-code-review.yml": "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
+    ".github/workflows/claude-code-review.yml": "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
     ".github/workflows/opencode-auto-review.yml": "c1b98ced369810510b761c88c5c27a033c9c64e5c05692a49563b0f56f9a139c",
     ".github/actions/recover-opencode-review/evidence.py": "e32a8251959885310672192de5e54d26f7a3ab6c1fd60113024b11461d040863",
     ".github/actions/recover-opencode-review/replay.js": "fce9de9d87db655c54d7e4ffa5d0d1bacbf6bac0f859b29233f8eb199c590a2e",
@@ -8001,21 +8001,25 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "20bd0068377f1a317cf7ba0dec372865fb767cde4b9d24b13a58b6d808dcf7e9",
     ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
-    ".github/workflows/claude-code-review.yml": "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
+    ".github/workflows/claude-code-review.yml": "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
     ".github/workflows/opencode-auto-review.yml": "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
     ".github/actions/recover-opencode-review/evidence.py": "383aa39a0a626f70e6a0bd9f1dd047cb5399b16f47bf1644f3b2f5a67d82e8e1",
 }
 V194_RELEASE_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py":
         "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
+    ".github/workflows/claude-code-review.yml":
+        "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
 }
 V194_RELEASE_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py":
         "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
+    ".github/workflows/claude-code-review.yml":
+        "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
-    ".github/workflows/claude-code-review.yml": "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
+    ".github/workflows/claude-code-review.yml": "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
     ".github/workflows/gemini-review.yml": "d8557d1f6ac5f6d1ab07ccd5b3bdd8f4711224a157eb9c162e85dc8b7dd1396f",
     ".github/workflows/gemini-auto-review.yml": "86f6692312dd40cc9d3b456d75da46f2aa18595067a67ee374adca1ea454b9a3",
     ".github/workflows/gemini-chat.yml": "5a957b945c59e74adb7e30cf86c110ace9dd5559e3a387da07e4e3afdd906fc6",
@@ -8027,7 +8031,7 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
     ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
-    ".github/workflows/claude-code-review.yml": "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
+    ".github/workflows/claude-code-review.yml": "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
     ".github/workflows/gemini-review.yml": "bcd96c84fa7a79ddf531663371e92d262e7670ca5d05f759f97e7c11cefeae94",
     ".github/workflows/gemini-auto-review.yml": "7c4621f5795b202f5c3b9465c63b1a7b04525c61cbbf3b4a52423ccee9370a36",
     ".github/workflows/gemini-chat.yml": "6e436eb8791b50c6c873b6f595bac47c5d7c1333091ef52d35f0194bba006b18",
@@ -8894,24 +8898,18 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
         raise ReleaseVerificationError(
             "model-selection variable contract is invalid"
         )
+    expected_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256)
+    expected_parsed_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256)
+    if not release_supports_failed_review_retry(ref):
+        expected_sha256.update(V194_RELEASE_SHA256)
+        expected_parsed_sha256.update(V194_RELEASE_PARSED_SHA256)
+    if not release_supports_claude_effort_selection(ref):
+        expected_sha256.update(V193_RELEASE_SHA256)
+        expected_parsed_sha256.update(V193_RELEASE_PARSED_SHA256)
     if any(
         hashlib.sha256(payloads[relative]).hexdigest()
-            != (
-                V193_RELEASE_SHA256.get(
-                    relative, EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256[relative]
-                )
-                if not release_supports_claude_effort_selection(ref)
-                else EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256[relative]
-            )
-        or parsed_digests[relative]
-            != (
-                V193_RELEASE_PARSED_SHA256.get(
-                    relative,
-                    EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256[relative],
-                )
-                if not release_supports_claude_effort_selection(ref)
-                else EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256[relative]
-            )
+            != expected_sha256[relative]
+        or parsed_digests[relative] != expected_parsed_sha256[relative]
         for relative in requirements
     ):
         raise ReleaseVerificationError(
