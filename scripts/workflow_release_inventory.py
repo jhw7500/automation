@@ -203,6 +203,7 @@ CLAUDE_FREEFORM_REVIEW_RELEASE = (1, 91)
 CLAUDE_CONSUMER_REVIEW_RELEASE = (1, 92)
 MODEL_SELECTION_VARIABLES_RELEASE = (1, 93)
 CLAUDE_EFFORT_SELECTION_RELEASE = (1, 94)
+FAILED_REVIEW_RETRY_RELEASE = (1, 95)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -449,6 +450,12 @@ def release_supports_claude_effort_selection(ref: str) -> bool:
     """Return whether Claude routes select independent effort levels."""
 
     return _release_version(ref) >= CLAUDE_EFFORT_SELECTION_RELEASE
+
+
+def release_supports_failed_review_retry(ref: str) -> bool:
+    """Return whether failed reviews leave their effective diff retryable."""
+
+    return _release_version(ref) >= FAILED_REVIEW_RETRY_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(

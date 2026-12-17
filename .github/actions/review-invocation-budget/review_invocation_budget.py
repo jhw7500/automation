@@ -786,6 +786,12 @@ def effective_budgets(state: LedgerState) -> BudgetPolicy:
     )
 
 
+def _failed_invocation(item: Invocation) -> bool:
+    return item.status == "finalized" and item.outcome in {
+        "provider_failure", "checkpoint_failure", "wall_time_exhausted",
+    }
+
+
 def _validate_state_shape(state: LedgerState) -> None:
     if state.reviewer not in MARKERS or not isinstance(state.repository, str) or not state.repository:
         raise BudgetStateError("identity_invalid")
@@ -841,20 +847,15 @@ def _validate_state_shape(state: LedgerState) -> None:
         ("head_sha", "duplicate_head"),
         ("full_diff_sha256", "duplicate_effective_diff"),
     ):
-        values = [getattr(item, attribute) for item in state.invocations]
-        duplicates = {value for value in values if values.count(value) > 1}
-        for value in duplicates:
-            repeated = [
-                item
-                for item in state.invocations
-                if getattr(item, attribute) == value
-            ]
-            if any(
-                item.override_event_id is None
-                or item.caller_event != "workflow_dispatch"
-                for item in repeated[1:]
+        blocked = set()
+        for item in state.invocations:
+            value = getattr(item, attribute)
+            if value in blocked and (
+                item.override_event_id is None or item.caller_event != "workflow_dispatch"
             ):
                 raise BudgetStateError(reason)
+            if attribute == "head_sha" or not _failed_invocation(item):
+                blocked.add(value)
     if len(automatic) > budgets.max_rounds or len(overrides) > budgets.max_override_rounds:
         raise BudgetStateError("rounds_invalid")
     if [item.round_number for item in automatic] != list(range(1, len(automatic) + 1)):
@@ -1455,6 +1456,11 @@ def claim(state: LedgerState | None, request: ClaimRequest,
         return refuse(validated, request, "duplicate_head")
     if not request.force_review and any(
         item.full_diff_sha256 == request.full_diff_sha256
+        and (
+            not _failed_invocation(item)
+            or request.authenticated_review.covers_hash(request.full_diff_sha256)
+            or validated.handoff.authenticated_review_full_diff_sha256 == request.full_diff_sha256
+        )
         for item in validated.invocations
     ):
         return refuse(validated, request, "duplicate_effective_diff")
