@@ -3156,13 +3156,79 @@ def test_gemini_collector_unlinks_seeded_destinations_before_redirection(tmp_pat
         assert not (tmp_path / destination).is_symlink()
 
 
+def test_claude_prompt_and_validator_use_one_workspace_candidate():
+    workflow = _load("claude-code-review.yml")
+    model = _step(workflow, "claude-review", "Run Claude Code Review")["with"]
+    validator = _step(workflow, "claude-review", "Validate Claude review candidate")
+    match = re.search(r'^candidate="([^"]+)"$', validator["run"], re.M)
+    assert match
+    candidate = match.group(1)
+    assert candidate == "$GITHUB_WORKSPACE/claude-review.md"
+    assert candidate.replace("$GITHUB_WORKSPACE", "${{ github.workspace }}") in model["prompt"]
+    assert model["prompt"].count("claude-review.md") == 1
+    assert "Write(claude-review.md)" in model["claude_args"]
+
+
+@pytest.mark.parametrize("case", ["parent", "bash", "attempted", "unsafe", "partial", "invalid", "oversize", "paths", "missing"])
+def test_claude_missing_candidate_diagnostic(tmp_path, case):
+    step = _step(_load("claude-code-review.yml"), "claude-review", "Diagnose missing Claude candidate")
+    assert step["if"] == "${{ always() && steps.validate-review-candidate.outputs.failure-reason == 'candidate_missing' }}"
+    assert step["env"]["EXECUTION_FILE"] == "${{ steps.claude-review.outputs.execution_file }}"
+    workspace = tmp_path / "checkout"
+    workspace.mkdir()
+    trace = tmp_path / "claude-execution-output.json"
+    denied = [{"tool_name": "Bash", "tool_input": {"command": "private-data"}}] * 13
+    messages = []
+    if case == "parent":
+        denied.append({"tool_name": "Write", "tool_input": {"file_path": str(tmp_path / "claude-review.md")}})
+        denied.append({"tool_name": "private-data\\n::error::", "tool_input": {}})
+    if case == "paths":
+        for path in ("claude-review.md", "private-data\n::error::", None):
+            denied.append({"tool_name": "Write", "tool_input": {"file_path": path}})
+    if case == "attempted":
+        messages.append({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Write", "input": {"content": "private-data"}},
+        ]}})
+    if case != "partial":
+        messages.append({"type": "result", "permission_denials": denied})
+    if case == "unsafe":
+        trace.symlink_to(tmp_path / "private-data")
+        (tmp_path / "private-data").write_text(json.dumps(messages))
+    elif case == "invalid":
+        trace.write_text("private-data")
+    elif case == "oversize":
+        trace.write_bytes(json.dumps(messages).encode() + b" " * (8 * 1024 * 1024))
+    elif case != "missing":
+        trace.write_text(json.dumps(messages))
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], capture_output=True, text=True, check=True,
+        env={**os.environ, "GITHUB_WORKSPACE": str(workspace), "RUNNER_TEMP": str(tmp_path),
+             "EXECUTION_FILE": str(trace)},
+    )
+    assert result.stdout.startswith("::notice::candidate_missing ")
+    assert result.stdout.count("\n") == 1
+    assert "private-data" not in result.stdout + result.stderr
+    assert str(tmp_path) not in result.stdout
+    if case == "parent":
+        assert "write=attempted" in result.stdout and "Write(parent)=1" in result.stdout
+        assert "other=1" in result.stdout
+    elif case == "paths":
+        for label in ("candidate", "other", "unknown"):
+            assert f"Write({label})=1" in result.stdout
+    elif case in {"bash", "attempted"}:
+        assert "Bash=13" in result.stdout
+        assert ("write=not_observed" if case == "bash" else "write=attempted") in result.stdout
+    else:
+        assert "trace=unavailable" in result.stdout
+
+
 def test_claude_prompt_requests_freeform_markdown_without_workflow_metadata():
     prompt = _step(
         _load("claude-code-review.yml"), "claude-review", "Run Claude Code Review"
     )["with"]["prompt"]
     prompt = " ".join(prompt.split())
     for required in (
-        "Write a concise Markdown code review only to `claude-review.md`.",
+        "Use the Write tool to save a concise Markdown code review",
         "Do not publish it.",
         "concrete trigger", "user impact", "relevant path and line",
         "No issues found.", "Do not invent findings.",

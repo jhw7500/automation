@@ -35,6 +35,7 @@ V193_RELEASE_COMMIT = "fb561706ccd287f860bf3700c0e12ae56f2ec8ff"
 V194_RELEASE_COMMIT = "b475dd382347f35a3f7a4ffb1a84e75de74e2561"
 PRE_V195_FAILED_REVIEW_RETRY_FILES = (
     ".github/actions/review-invocation-budget/review_invocation_budget.py",
+    ".github/workflows/claude-code-review.yml",
 )
 PRE_V194_CLAUDE_EFFORT_FILES = (
     ".github/workflows/claude.yml",
@@ -87,14 +88,25 @@ def restore_pre_v195_failed_review_retry(repo: Path) -> None:
 
 def restore_pre_v194_claude_effort(repo: Path) -> None:
     """Restore authenticated v1.93 Claude model-selection bytes."""
-    from scripts.verify_workflow_release import V193_RELEASE_SHA256, VerifiedCommitTree
+    from scripts.verify_workflow_release import (
+        V193_RELEASE_SHA256,
+        V194_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
 
     root = Path(__file__).resolve().parents[1]
     restore_pre_v195_failed_review_retry(repo)
     tree = None
     for relative in PRE_V194_CLAUDE_EFFORT_FILES:
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        if (
+            payload != (root / relative).read_bytes()
+            and hashlib.sha256(payload).hexdigest()
+                != V194_RELEASE_SHA256.get(relative)
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V193_RELEASE_COMMIT)
