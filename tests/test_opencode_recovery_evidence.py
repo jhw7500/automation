@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from opencode_recovery_fixtures import original_bundle
-from release_fixture_helpers import V189_RELEASE_COMMIT, V192_RELEASE_COMMIT
+from release_fixture_helpers import V189_RELEASE_COMMIT, V192_RELEASE_COMMIT, V194_RELEASE_COMMIT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / ".github/actions/recover-opencode-review/evidence.py"
@@ -33,10 +33,11 @@ def evidence_module(path=MODULE):
     [
         (None, "zai-coding-plan/glm-5.3"),
         (None, "zai-coding-plan/glm-4.7"),
+        (V194_RELEASE_COMMIT, "zai-coding-plan/glm-5.3"),
         (V192_RELEASE_COMMIT, "zai-coding-plan/glm-5.3"),
         (V189_RELEASE_COMMIT, "zai-coding-plan/glm-4.7"),
     ],
-    ids=("current-default", "current-override", "published-v1.92", "published-v1.89"),
+    ids=("current-default", "current-override", "published-v1.94", "published-v1.92", "published-v1.89"),
 )
 def test_current_recovery_replays_current_and_previous_workflows(tmp_path, workflow_commit, model):
     from scripts.verify_workflow_release import VerifiedCommitTree

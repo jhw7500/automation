@@ -5658,6 +5658,8 @@ jobs:
               await discardCreated();
               throw new Error('OpenCode final head/generation CAS failed');
             }
+            const pendingExternalId = pendingCheck.external_id;
+            const receiptText = `<!-- automation-attestation:${JSON.stringify(attestation)} -->`;
             try {
               await github.rest.checks.update({
                 owner: context.repo.owner, repo: context.repo.repo, check_run_id: pendingCheck.id,
@@ -5666,14 +5668,12 @@ jobs:
                 output: {
                   title: 'OpenCode canonical review attested',
                   summary: `Exact canonical comment ${created.id} verified.`,
-                  text: `<!-- automation-attestation:${JSON.stringify(attestation)} -->`,
+                  text: receiptText,
                 },
               });
-              const { data: receipt } = await github.rest.checks.get({
-                owner: context.repo.owner, repo: context.repo.repo, check_run_id: pendingCheck.id,
-              });
               const currentRecord = parseRecord(preSuccessExact);
-              if (!currentRecord || !attestationMatches(currentRecord, receipt, {
+              if (!currentRecord) throw new Error('canonical attestation invalid comment record');
+              const runEntry = {
                 // The current job cannot yet prove its own completed run. Exact receipt bytes
                 // are checked here; the next prepare additionally requires completed run/job provenance.
                 run: { id: runId, run_attempt: runAttempt, head_sha: workflowHead,
@@ -5688,7 +5688,43 @@ jobs:
                   referenced_workflows: [{ path: handoff.referenced_workflow_path,
                     sha: handoff.referenced_workflow_sha }] },
                 jobs: [{ name: 'opencode-canonicalize', conclusion: succeeded ? 'success' : 'failure' }],
-              })) throw new Error('canonical attestation exact-byte refetch failed');
+              };
+              // A read replica may still show the reservation. Retry only those fields
+              // that can lag this update, never a conflicting identity or receipt.
+              const delays = [0, 250, 750];
+              for (const [index, delay] of delays.entries()) {
+                if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+                const { data: receipt } = await github.rest.checks.get({
+                  owner: context.repo.owner, repo: context.repo.repo, check_run_id: pendingCheck.id,
+                });
+                const text = receipt?.output?.text;
+                const mismatches = [];
+                if (receipt?.id !== pendingCheck.id) mismatches.push('id');
+                if (receipt?.name !== 'automation/opencode-canonical-review') mismatches.push('name');
+                if (receipt?.head_sha !== workflowHead) mismatches.push('head_sha');
+                if (receipt?.app?.slug !== 'github-actions') mismatches.push('app.slug');
+                const sameCheck = mismatches.length === 0;
+                if (receipt?.status !== 'completed') mismatches.push('status');
+                if (receipt?.conclusion !== 'success') mismatches.push('conclusion');
+                if (receipt?.external_id !== externalId) mismatches.push('external_id');
+                if (text !== receiptText) mismatches.push('output.text');
+                if (!mismatches.length && attestationMatches(currentRecord, receipt, runEntry)) {
+                  if (delay) {
+                    const { data: latest } = await github.rest.pulls.get({
+                      owner: context.repo.owner, repo: context.repo.repo, pull_number: issueNumber,
+                    });
+                    if (latest.head?.sha !== attemptHead) throw new Error('OpenCode head changed during attestation refetch');
+                  }
+                  break;
+                }
+                core.warning(`OpenCode attestation mismatch: ${mismatches.join(',') || 'record_binding'}`);
+                const pending = sameCheck && mismatches.length > 0
+                  && ['in_progress', 'completed'].includes(receipt.status)
+                  && (receipt.conclusion == null || receipt.conclusion === 'success')
+                  && [pendingExternalId, externalId].includes(receipt.external_id)
+                  && (text == null || text === '' || text === receiptText);
+                if (!pending || index === delays.length - 1) throw new Error('canonical attestation exact-byte refetch failed');
+              }
             } catch (error) {
               try {
                 await github.rest.checks.update({

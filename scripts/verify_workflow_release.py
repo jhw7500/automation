@@ -921,7 +921,7 @@ EXPECTED_REVIEW_INVOCATION_BUDGET_HELPER_SHA256_V176 = "3e8decf2bf21d007d40c0dc0
 EXPECTED_REVIEW_INVOCATION_BUDGET_HELPER_SHA256_V177 = "5b53efd67b4728e01ddbd029c13dd039d93cc0c94b86bccb4e1fc1a4486c6cda"
 EXPECTED_REVIEW_INVOCATION_BUDGET_HELPER_AST_SHA256_V177 = "e6596be9b7670a75cad740496a34b5f3f1714e0b37b5c0dab06a7f4762ce323e"
 EXPECTED_OPENCODE_RECOVERY_SHA256 = {
-    ".github/actions/recover-opencode-review/evidence.py": "e32a8251959885310672192de5e54d26f7a3ab6c1fd60113024b11461d040863",
+    ".github/actions/recover-opencode-review/evidence.py": "8798fea330fa0bb200ed1c5ec79d8e5c38357a8dd0f5737f64988ac15d7f2986",
     ".github/actions/recover-opencode-review/replay.js": "fce9de9d87db655c54d7e4ffa5d0d1bacbf6bac0f859b29233f8eb199c590a2e",
     ".github/actions/recover-opencode-review/receipt.js": "65566b1625775a6b9917207c6ddfd10fb4e60f72e7dce7bdf3405a3c4cc2eb35",
     ".github/actions/recover-opencode-review/transport.py": "045c8b49c6ffe78eeabe878586d0206468dd904c12e0783ae1365dad81c5b676",
@@ -2677,6 +2677,7 @@ def verify_opencode_runtime(
     inline_review_input_digests = {
         V189_RELEASE_SHA256[".github/workflows/opencode-auto-review.yml"],
         V192_RELEASE_SHA256[".github/workflows/opencode-auto-review.yml"],
+        V194_RELEASE_SHA256[".github/workflows/opencode-auto-review.yml"],
         EXPECTED_CLAUDE_FALLBACK_SHA256[".github/workflows/opencode-auto-review.yml"],
     }
     current_diagnostics_contract = workflow_sha256 in {
@@ -7913,6 +7914,8 @@ def _verify_opencode_recovery(tree: VerifiedCommitTree, ref: str) -> None:
                 expected = V192_OPENCODE_RECOVERY_SHA256.get(relative, expected)
             if release_supports_claude_rollout_fallback(ref):
                 expected = EXPECTED_CLAUDE_FALLBACK_SHA256.get(relative, expected)
+                if not release_supports_failed_review_retry(ref):
+                    expected = V194_RELEASE_SHA256.get(relative, expected)
                 if not release_supports_model_selection_variables(ref):
                     expected = V192_RELEASE_SHA256.get(relative, expected)
                 if not release_supports_opencode_glm_53(ref):
@@ -7989,8 +7992,8 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "cbcf4dd73bfaabaa66e99f5e12e567646f1151a24da76782c0204ec7832e0e1e",
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
     ".github/workflows/claude-code-review.yml": "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
-    ".github/workflows/opencode-auto-review.yml": "c1b98ced369810510b761c88c5c27a033c9c64e5c05692a49563b0f56f9a139c",
-    ".github/actions/recover-opencode-review/evidence.py": "e32a8251959885310672192de5e54d26f7a3ab6c1fd60113024b11461d040863",
+    ".github/workflows/opencode-auto-review.yml": "468bebfa06097dcf55567184b659ac4fb7f6864325a05df30c4b7105f4b81830",
+    ".github/actions/recover-opencode-review/evidence.py": "8798fea330fa0bb200ed1c5ec79d8e5c38357a8dd0f5737f64988ac15d7f2986",
     ".github/actions/recover-opencode-review/replay.js": "fce9de9d87db655c54d7e4ffa5d0d1bacbf6bac0f859b29233f8eb199c590a2e",
     ".github/actions/recover-opencode-review/receipt.js": "49a10b88745fce3ef3e43d6f4b5a0448b70d5e37b40e358d530a0f99dcd51d82",
 }
@@ -8002,20 +8005,28 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "20bd0068377f1a317cf7ba0dec372865fb767cde4b9d24b13a58b6d808dcf7e9",
     ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
     ".github/workflows/claude-code-review.yml": "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
-    ".github/workflows/opencode-auto-review.yml": "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
-    ".github/actions/recover-opencode-review/evidence.py": "383aa39a0a626f70e6a0bd9f1dd047cb5399b16f47bf1644f3b2f5a67d82e8e1",
+    ".github/workflows/opencode-auto-review.yml": "49bf4d686e9a0f2a5848a20f8e13701a9b49a245bc5322fc22a96f57e10029a3",
+    ".github/actions/recover-opencode-review/evidence.py": "9a5dccc30f04d39d91cd90d46e66a469868b5d1cf7f64102b2af3e973ce68621",
 }
 V194_RELEASE_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py":
         "c00dab6c3936a422b6536e845c55cf123c42c76edd82ec01fc5a59e15bd2df46",
     ".github/workflows/claude-code-review.yml":
         "e25219c843b9f80c6dffacca33a0b9f6860f1b5f521ad35637d6eed9c1543d76",
+    ".github/workflows/opencode-auto-review.yml":
+        "c1b98ced369810510b761c88c5c27a033c9c64e5c05692a49563b0f56f9a139c",
+    ".github/actions/recover-opencode-review/evidence.py":
+        "e32a8251959885310672192de5e54d26f7a3ab6c1fd60113024b11461d040863",
 }
 V194_RELEASE_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/review_invocation_budget.py":
         "237e9f159b00ad50bb99f7c7ec6e55e108c1b08c71dee9b63141a258bae1e502",
     ".github/workflows/claude-code-review.yml":
         "c4be1ed59e661afa8a868a3ef68e307c6df0e327471a008f23e1bce2083710ca",
+    ".github/workflows/opencode-auto-review.yml":
+        "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
+    ".github/actions/recover-opencode-review/evidence.py":
+        "383aa39a0a626f70e6a0bd9f1dd047cb5399b16f47bf1644f3b2f5a67d82e8e1",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
@@ -8026,7 +8037,7 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/gemini-invoke.yml": "49b0ef3e152b18b8b64a47c793e076931f1ba97ec0d436719ebc3d85e275027a",
     ".github/workflows/gemini-dispatch.yml": "b27cece986830d1ccdfdcd36a0e9bbbc1a719ad946a65a34b0248ed39848fac0",
     ".github/workflows/opencode.yml": "37de3dcc3c879e9a6abb47e5ab4b34d9e76c66e6b3fbc66afb6c42b8b72e5be2",
-    ".github/workflows/opencode-auto-review.yml": "c1b98ced369810510b761c88c5c27a033c9c64e5c05692a49563b0f56f9a139c",
+    ".github/workflows/opencode-auto-review.yml": "468bebfa06097dcf55567184b659ac4fb7f6864325a05df30c4b7105f4b81830",
     ".github/workflows/codex-model-review.yml": "f8001aa1feb2e94febd9d70138c83a1d74515d1c4b644b7c0b74986805402f2f",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
@@ -8038,7 +8049,7 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
     ".github/workflows/gemini-invoke.yml": "0b32fe53ecdbb7be5b9d8f8838f5d00845e3589e3f2b712d464227c4adca48db",
     ".github/workflows/gemini-dispatch.yml": "05dadb3263bc7926328a79fc99a785fc3a94988b41dcd2fb526d48d369688aca",
     ".github/workflows/opencode.yml": "d56725f657783aae0b98fda8c8a0c1f4b62e4ed252b33987a189b135e207c8db",
-    ".github/workflows/opencode-auto-review.yml": "48e489ba898a0a27c962ecabbe6b6a7da01282a78d658f4ae2289d2df9c2e5ff",
+    ".github/workflows/opencode-auto-review.yml": "49bf4d686e9a0f2a5848a20f8e13701a9b49a245bc5322fc22a96f57e10029a3",
     ".github/workflows/codex-model-review.yml": "3ab8c1b786dacc1c388b62ffd3d269e3c5842236428facfe35f4e031901357b9",
 }
 V193_RELEASE_SHA256 = {

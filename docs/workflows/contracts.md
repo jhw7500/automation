@@ -1889,6 +1889,17 @@ completed successfully; cancelled runs therefore leave no trusted state. Older a
 comments may be marker-free tombstoned, but the newest prior fallback is retained until a
 future completed run can authenticate the successor.
 
+Starting with v1.95, the publisher reads the completed Check by ID immediately.
+If the same Check still shows reservation values or an incomplete update, it
+repeats only the read after 250 ms and, if needed, another 750 ms. A warning
+lists the mismatched field names without copying values from the response.
+A different Check identity, conflicting receipt text or a failed binding check
+stops publication immediately. A retry must return the exact expected receipt,
+pass the existing attestation checks and still match the current PR head.
+If verification fails, the publisher attempts to invalidate the Check and
+remove the unverified comment. A verified provider failure remains a failed
+review even when its status comment was published successfully.
+
 The canonicalizer reserves that Check Run `in_progress` under the external ID
 `automation-opencode-pending:<repository>:<run_id>:<run_attempt>` before it writes the comment.
 It completes the reservation itself only on success, replacing the ID with the attested one, and on

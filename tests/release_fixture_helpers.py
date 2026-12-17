@@ -36,6 +36,8 @@ V194_RELEASE_COMMIT = "b475dd382347f35a3f7a4ffb1a84e75de74e2561"
 PRE_V195_FAILED_REVIEW_RETRY_FILES = (
     ".github/actions/review-invocation-budget/review_invocation_budget.py",
     ".github/workflows/claude-code-review.yml",
+    ".github/workflows/opencode-auto-review.yml",
+    ".github/actions/recover-opencode-review/evidence.py",
 )
 PRE_V194_CLAUDE_EFFORT_FILES = (
     ".github/workflows/claude.yml",
@@ -120,6 +122,7 @@ def restore_pre_v193_model_selection(repo: Path) -> None:
     from scripts.verify_workflow_release import (
         V192_RELEASE_SHA256,
         V193_RELEASE_SHA256,
+        V194_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
@@ -139,6 +142,8 @@ def restore_pre_v193_model_selection(repo: Path) -> None:
             payload != (root / relative).read_bytes()
             and hashlib.sha256(payload).hexdigest()
                 != V193_RELEASE_SHA256.get(relative)
+            and hashlib.sha256(payload).hexdigest()
+                != V194_RELEASE_SHA256.get(relative)
         ):
             continue
         if tree is None:
