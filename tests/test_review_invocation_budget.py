@@ -505,6 +505,76 @@ def unchanged_request():
     return request(diff_mode="unchanged")
 
 
+@pytest.mark.parametrize("reviewer", ["claude", "gemini", "opencode"])
+@pytest.mark.parametrize("outcome", ["provider_failure", "checkpoint_failure", "wall_time_exhausted"])
+def test_failed_diff_retry_consumes_next_round_and_finalizes(reviewer, outcome):
+    initial = claimed_state(reviewer)
+    failure = budget.finalize(
+        initial, finalize_request(reviewer=reviewer, outcome=outcome), current_provenances(initial),
+    )
+    assert failure.decision == "finalized"
+    state = failure.state
+    retry = request(reviewer=reviewer, head=HEAD_B, run_id=701)
+    result = budget.claim(state, retry, claim_provenances(state, retry))
+    assert result.allow_invocation and result.round_number == 2
+    restored = budget.LedgerState.from_dict(result.state.to_dict())
+    final = budget.finalize(
+        restored, finalize_request(reviewer=reviewer, head=HEAD_B, run_id=701),
+        current_provenances(restored),
+    )
+    assert final.decision == "finalized"
+    assert budget.LedgerState.from_dict(final.state.to_dict()) == final.state
+    next_request = request(reviewer=reviewer, head=HEAD_C, run_id=702)
+    assert budget.claim(
+        final.state, next_request, claim_provenances(final.state, next_request),
+    ).decision == "duplicate_effective_diff"
+
+
+def test_failed_diff_retry_stops_at_round_limit(monkeypatch):
+    monkeypatch.setenv(budget.MAX_ROUNDS_VARIABLE, "2")
+    state = state_for("one-provider-failure")
+    retry = request(head=HEAD_B)
+    claimed = budget.claim(state, retry, claim_provenances(state, retry))
+    failed = budget.finalize(
+        claimed.state, finalize_request(head=HEAD_B, outcome="provider_failure"),
+        current_provenances(claimed.state),
+    )
+    assert failed.decision == "finalized"
+    third = request(head=HEAD_C, run_id=701)
+    result = budget.claim(failed.state, third, claim_provenances(failed.state, third))
+    assert result.decision == "round_budget_exhausted"
+    assert len(result.state.invocations) == 2
+
+
+def test_failed_diff_retry_ledger_checks_prior_outcomes_in_order():
+    first = invocation(outcome="provider_failure")
+    second = invocation(head=HEAD_B, run_id=502, round_number=2)
+    state = budget.LedgerState.initial(REPOSITORY, PR, "claude", invocations=(first, second))
+    assert budget.LedgerState.from_dict(state.to_dict()) == state
+    for blocked in (invocation(), invocation(outcome="quality_filtered"), invocation(status="claimed")):
+        with pytest.raises(budget.BudgetStateError, match="duplicate_effective_diff"):
+            budget.LedgerState.from_dict(replace(state, invocations=(blocked, second)).to_dict())
+
+
+@pytest.mark.parametrize("source", ["request", "handoff", "quality_filtered", "claimed"])
+def test_failed_diff_retry_requires_only_failures_and_no_authenticated_review(source):
+    state = state_for("one-provider-failure")
+    assert state is not None
+    retry = request(head=HEAD_B)
+    if source == "request":
+        retry = replace(retry, authenticated_review=budget.AuthenticatedReview(True, HEAD_A, HASH_1))
+    elif source == "handoff":
+        state = replace(state, handoff=replace(
+            state.handoff, authenticated_review_head_sha=HEAD_A,
+            authenticated_review_full_diff_sha256=HASH_1,
+        ))
+    elif source == "quality_filtered":
+        state = replace(state, invocations=(invocation(outcome="quality_filtered"),))
+    else:
+        state = state_for("one-claimed")
+    assert budget.claim(state, retry, claim_provenances(state, retry)).decision == "duplicate_effective_diff"
+
+
 def test_fixed_claim_vectors(monkeypatch):
     monkeypatch.setenv(budget.MAX_ROUNDS_VARIABLE, "2")
     vectors = json.loads((Path(__file__).parent / "fixtures/review-invocation-budget/cases.json").read_text())

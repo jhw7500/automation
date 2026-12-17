@@ -2056,6 +2056,14 @@ mutation, the action refetches both PR head and prior comment; any mismatch retu
 `state_invalid` with `compare_and_swap_failed`, performs no mutation, and permits no
 provider call.
 
+Starting with v1.95, a new head with the same full diff can use another automatic
+round when every prior invocation for that diff ended in `provider_failure`,
+`checkpoint_failure`, or `wall_time_exhausted` and neither the request nor the
+ledger handoff carries an authenticated review for that diff. A pending claim,
+`success`, or `quality_filtered` still blocks a normal retry of that diff.
+The same-head restriction and override rules are unchanged. Each failed attempt
+counts toward the round limit.
+
 Finalization runs after canonical publication under `always() && !cancelled()` and
 records the actual model route, effort, call unit/count, elapsed seconds, outcome,
 stop reason, and at most eight active `RVW-<12hex>` IDs. Claude records its

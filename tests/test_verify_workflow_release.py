@@ -32,6 +32,7 @@ from release_fixture_helpers import (
     V191_RELEASE_COMMIT,
     V192_RELEASE_COMMIT,
     V193_RELEASE_COMMIT,
+    V194_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -48,6 +49,7 @@ from release_fixture_helpers import (
     restore_pre_v192_claude_consumers,
     restore_pre_v193_model_selection,
     restore_pre_v194_claude_effort,
+    restore_pre_v195_failed_review_retry,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -839,6 +841,15 @@ def test_claude_effort_selection_release_boundary():
         assert supports(ref), ref
 
 
+def test_failed_review_retry_release_boundary():
+    supports = release_inventory.release_supports_failed_review_retry
+    assert release_inventory.FAILED_REVIEW_RETRY_RELEASE == (1, 95)
+    for ref in ("v1.93", "v1.94", "v1.94.0", "v1.94.1", "v1.94.99"):
+        assert not supports(ref), ref
+    for ref in ("v1.95", "v1.95.0", "v1.95.1", "v1.96"):
+        assert supports(ref), ref
+
+
 def test_v187_immutable_candidate_remains_accepted_after_v188_diagnostics():
     assert release_verifier.verify_commit_content(ROOT, "v1.87", V187_COMMIT) == V187_COMMIT
 
@@ -975,6 +986,26 @@ def test_restore_pre_v194_uses_published_v193_bytes_and_preserves_mutations(tmp_
     mutated = repo / paths[0]
     mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
     restore_pre_v194_claude_effort(repo)
+    assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+
+def test_restore_pre_v195_uses_published_v194_bytes_and_preserves_mutations(tmp_path):
+    paths = release_fixture_helpers.PRE_V195_FAILED_REVIEW_RETRY_FILES
+    repo = tmp_path / "failed-review-retry-release"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V194_RELEASE_COMMIT)
+    for relative in paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+
+    restore_pre_v195_failed_review_retry(repo)
+
+    for relative in paths:
+        assert (repo / relative).read_bytes() == published.read_file(relative)
+
+    mutated = repo / paths[0]
+    mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
+    restore_pre_v195_failed_review_retry(repo)
     assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
 
 
@@ -1130,8 +1161,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v194_release_repo(tmp_path):
-    repo = tmp_path / "v194-release"
+def v195_release_repo(tmp_path):
+    repo = tmp_path / "v195-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1147,6 +1178,13 @@ def v194_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.95 failed review retry candidate")
+
+
+@pytest.fixture
+def v194_release_repo(v195_release_repo):
+    repo, _ = v195_release_repo
+    restore_pre_v195_failed_review_retry(repo)
     return repo, commit(repo, "v1.94 Claude effort selection candidate")
 
 
@@ -1279,6 +1317,25 @@ def test_v193_candidate_and_published_v192_bytes_are_mutually_exclusive(
     assert (
         release_verifier.verify_commit_content(ROOT, "v1.92", V192_RELEASE_COMMIT)
         == V192_RELEASE_COMMIT
+    )
+
+
+def test_v195_candidate_and_published_v194_bytes_are_mutually_exclusive(
+    v195_release_repo, v194_release_repo,
+):
+    current_repo, current = v195_release_repo
+    assert release_verifier.verify_commit_content(current_repo, "v1.95", current) == current
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(current_repo, "v1.94", current)
+
+    historical_repo, historical = v194_release_repo
+    assert release_verifier.verify_commit_content(historical_repo, "v1.94", historical) == historical
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(historical_repo, "v1.95", historical)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.94", V194_RELEASE_COMMIT)
+        == V194_RELEASE_COMMIT
     )
 
 
