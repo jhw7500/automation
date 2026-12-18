@@ -4980,14 +4980,6 @@ jobs:
                     continue;
                   }
                   if (currentPair && noRemovedPair) {
-                    // v1.71-v1.81 published a block without a readable severity as a non-finding
-                    // with no id. Keeping it open would keep it active for good, since no
-                    // dismissal can name it, so it is dropped the way the shared canonicalizer
-                    // rejects such a carryover.
-                    if (section.name === 'Still open' && !hasFindingSeverity(block.heading)) {
-                      normalizedBlocks.push({ block, reason: 'invalid_severity' });
-                      continue;
-                    }
                     const anchor = { ...evidence.changedAnchors[0],
                       currentLine: evidence.currentLines[0] };
                     parsedBlocks.push({ sectionIndex, section: section.name, block,
@@ -5425,7 +5417,13 @@ jobs:
               for (const entry of carryover) {
                 if (anchorValidationFailed) break;
                 const result = validateAnchorEvidence(entry.evidence);
-                if (result === 'valid') continue;
+                if (result === 'valid') {
+                  // Retire legacy blocks no dismissal can name only after checking evidence.
+                  if (entry.section === 'Still open' && !hasFindingSeverity(entry.block.heading)) {
+                    normalizedCarryover.push({ entry, reason: 'invalid_severity', dropped: true });
+                  }
+                  continue;
+                }
                 if (result !== 'invalid') { anchorValidationFailed = true; break; }
                 // The model's evidence is out of scope, but nothing proved the finding fixed.
                 // Dropping the block would retire it: the published body is the active set the

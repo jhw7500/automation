@@ -1355,7 +1355,10 @@ it is retired instead — filtered as a new finding (see the omission reasons ab
 prior body still holds one, dropped with normalization reason `invalid_severity` wherever it would
 stay in or return to `Still open`: a valid `Still open` block, or a `Resolved`/`Retracted` block
 whose out-of-scope anchor would otherwise republish it there. Every other carryover check still
-applies first, so such a block with invalid evidence still fails the round closed. `Resolved` and
+applies first, so such a block with invalid evidence still fails the round closed. From `v1.96`,
+OpenCode checks the anchor even for a severity-less `Still open` block before dropping it.
+A Git or patch parsing error preserves the previous `successful_head`.
+`Resolved` and
 `Retracted` blocks leave the active set and are republished unchanged.
 If every new block is omitted, the canonical section becomes exactly `### New findings` followed by
 `None`; the successful attested comment reports `filtered_invalid_new_findings=N` and the sorted

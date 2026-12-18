@@ -204,6 +204,7 @@ CLAUDE_CONSUMER_REVIEW_RELEASE = (1, 92)
 MODEL_SELECTION_VARIABLES_RELEASE = (1, 93)
 CLAUDE_EFFORT_SELECTION_RELEASE = (1, 94)
 FAILED_REVIEW_RETRY_RELEASE = (1, 95)
+OPENCODE_CARRYOVER_VALIDATION_RELEASE = (1, 96)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -456,6 +457,12 @@ def release_supports_failed_review_retry(ref: str) -> bool:
     """Return whether failed reviews leave their effective diff retryable."""
 
     return _release_version(ref) >= FAILED_REVIEW_RETRY_RELEASE
+
+
+def release_supports_opencode_carryover_validation(ref: str) -> bool:
+    """Return whether OpenCode validates legacy carryover before retiring it."""
+
+    return _release_version(ref) >= OPENCODE_CARRYOVER_VALIDATION_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(

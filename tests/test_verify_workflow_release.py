@@ -33,6 +33,7 @@ from release_fixture_helpers import (
     V192_RELEASE_COMMIT,
     V193_RELEASE_COMMIT,
     V194_RELEASE_COMMIT,
+    V195_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -50,6 +51,7 @@ from release_fixture_helpers import (
     restore_pre_v193_model_selection,
     restore_pre_v194_claude_effort,
     restore_pre_v195_failed_review_retry,
+    restore_pre_v196_opencode_carryover_validation,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -850,6 +852,15 @@ def test_failed_review_retry_release_boundary():
         assert supports(ref), ref
 
 
+def test_opencode_carryover_validation_release_boundary():
+    supports = release_inventory.release_supports_opencode_carryover_validation
+    assert release_inventory.OPENCODE_CARRYOVER_VALIDATION_RELEASE == (1, 96)
+    for ref in ("v1.94", "v1.95", "v1.95.0", "v1.95.99"):
+        assert not supports(ref), ref
+    for ref in ("v1.96", "v1.96.0", "v1.96.1", "v1.97"):
+        assert supports(ref), ref
+
+
 def test_v187_immutable_candidate_remains_accepted_after_v188_diagnostics():
     assert release_verifier.verify_commit_content(ROOT, "v1.87", V187_COMMIT) == V187_COMMIT
 
@@ -1009,6 +1020,26 @@ def test_restore_pre_v195_uses_published_v194_bytes_and_preserves_mutations(tmp_
     assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
 
 
+def test_restore_pre_v196_uses_published_v195_bytes_and_preserves_mutations(tmp_path):
+    paths = release_fixture_helpers.PRE_V196_OPENCODE_CARRYOVER_VALIDATION_FILES
+    repo = tmp_path / "opencode-carryover-validation-release"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V195_RELEASE_COMMIT)
+    for relative in paths:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / relative).read_bytes())
+
+    restore_pre_v196_opencode_carryover_validation(repo)
+
+    for relative in paths:
+        assert (repo / relative).read_bytes() == published.read_file(relative)
+
+    mutated = repo / paths[0]
+    mutated.write_bytes((ROOT / paths[0]).read_bytes() + b"\n# deliberate fixture mutation\n")
+    restore_pre_v196_opencode_carryover_validation(repo)
+    assert mutated.read_bytes().endswith(b"# deliberate fixture mutation\n")
+
+
 def test_fleet_ci_exercises_commit_audit_on_python_310():
     document = yaml.load(
         (ROOT / ".github/workflows/test-fleet-tools.yml").read_bytes(),
@@ -1161,8 +1192,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v195_release_repo(tmp_path):
-    repo = tmp_path / "v195-release"
+def v196_release_repo(tmp_path):
+    repo = tmp_path / "v196-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1178,6 +1209,13 @@ def v195_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.96 OpenCode carryover validation candidate")
+
+
+@pytest.fixture
+def v195_release_repo(v196_release_repo):
+    repo, _ = v196_release_repo
+    restore_pre_v196_opencode_carryover_validation(repo)
     return repo, commit(repo, "v1.95 failed review retry candidate")
 
 
@@ -1336,6 +1374,25 @@ def test_v195_candidate_and_published_v194_bytes_are_mutually_exclusive(
     assert (
         release_verifier.verify_commit_content(ROOT, "v1.94", V194_RELEASE_COMMIT)
         == V194_RELEASE_COMMIT
+    )
+
+
+def test_v196_candidate_and_published_v195_bytes_are_mutually_exclusive(
+    v196_release_repo, v195_release_repo,
+):
+    current_repo, current = v196_release_repo
+    assert release_verifier.verify_commit_content(current_repo, "v1.96", current) == current
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(current_repo, "v1.95", current)
+
+    historical_repo, historical = v195_release_repo
+    assert release_verifier.verify_commit_content(historical_repo, "v1.95", historical) == historical
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(historical_repo, "v1.96", historical)
+
+    assert (
+        release_verifier.verify_commit_content(ROOT, "v1.95", V195_RELEASE_COMMIT)
+        == V195_RELEASE_COMMIT
     )
 
 
