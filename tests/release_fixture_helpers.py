@@ -157,6 +157,7 @@ def restore_pre_v193_model_selection(repo: Path) -> None:
         V192_RELEASE_SHA256,
         V193_RELEASE_SHA256,
         V194_RELEASE_SHA256,
+        V195_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
@@ -174,10 +175,11 @@ def restore_pre_v193_model_selection(repo: Path) -> None:
         payload = path.read_bytes()
         if (
             payload != (root / relative).read_bytes()
-            and hashlib.sha256(payload).hexdigest()
-                != V193_RELEASE_SHA256.get(relative)
-            and hashlib.sha256(payload).hexdigest()
-                != V194_RELEASE_SHA256.get(relative)
+            and hashlib.sha256(payload).hexdigest() not in {
+                V193_RELEASE_SHA256.get(relative),
+                V194_RELEASE_SHA256.get(relative),
+                V195_RELEASE_SHA256.get(relative),
+            }
         ):
             continue
         if tree is None:
