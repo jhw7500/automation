@@ -2158,7 +2158,9 @@ To diagnose a run:
   `.github/workflows/claude-code-review.yml` reports `workflow_validation_mismatch`, it
   prints the running and default-branch caller pins as a notice and in the step
   summary. `unavailable` or `ambiguous` means the pin could not be read; it is never
-  guessed. The diagnostic does not change the decision.
+  guessed. From v1.97, an HTTP 404 when reading the default-branch caller prompts
+  the operator to check the caller path and read permissions before attempting
+  recovery. The diagnostic does not change the decision.
 - From v1.84, when a Gemini `workflow_dispatch` run claims `state_invalid`,
   `Diagnose Gemini caller pins on an invalid budget state` in
   `.github/workflows/gemini-auto-review.yml` prints the running and default-branch caller

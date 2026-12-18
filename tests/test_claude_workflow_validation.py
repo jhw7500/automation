@@ -548,6 +548,7 @@ def test_mismatch_pin_diagnostic_never_guesses(tmp_path, current, default, runni
     assert len(result["notices"]) == 1
     assert f"running caller pin {running} /" in result["notices"][0]
     assert f"default-branch caller pin {branch} /" in result["notices"][0]
+    assert "omit --ref" in result["notices"][0]
 
 
 @node_required
@@ -590,7 +591,11 @@ def test_missing_default_caller_reports_unavailable_default_pin(tmp_path):
     )
     assert result["outputs"] == {"allowed": "false", "reason": "workflow_validation_mismatch"}
     assert len(result["notices"]) == 1
-    assert f"running caller pin {OLD_PIN} / default-branch caller pin unavailable /" in result["notices"][0]
+    notice = result["notices"][0]
+    assert f"running caller pin {OLD_PIN} / default-branch caller pin unavailable /" in notice
+    assert "HTTP 404" in notice and "caller path and read permissions" in notice
+    assert "re-dispatch" not in notice and "fallback" not in notice
+    assert result["summary"] == [f"workflow_validation_mismatch: {notice}\n"]
 
 
 @node_required

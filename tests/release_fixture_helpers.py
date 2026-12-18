@@ -34,6 +34,7 @@ V192_RELEASE_COMMIT = "ee2c0e3b0b22f15fb1b68de5bc9f7ae39e357b16"
 V193_RELEASE_COMMIT = "fb561706ccd287f860bf3700c0e12ae56f2ec8ff"
 V194_RELEASE_COMMIT = "b475dd382347f35a3f7a4ffb1a84e75de74e2561"
 V195_RELEASE_COMMIT = "d4d53be187b2e16c3fb29d022f7a895a8ec06a18"
+V196_RELEASE_COMMIT = "940c41752162dbee0e913e6f5e9c319e23b87f69"
 PRE_V196_OPENCODE_CARRYOVER_VALIDATION_FILES = (
     ".github/workflows/opencode-auto-review.yml",
     ".github/actions/recover-opencode-review/evidence.py",
@@ -82,6 +83,7 @@ def restore_pre_v195_failed_review_retry(repo: Path) -> None:
     from scripts.verify_workflow_release import (
         V194_RELEASE_SHA256,
         V195_RELEASE_SHA256,
+        V196_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
@@ -94,8 +96,10 @@ def restore_pre_v195_failed_review_retry(repo: Path) -> None:
         payload = path.read_bytes()
         if (
             payload != (root / relative).read_bytes()
-            and hashlib.sha256(payload).hexdigest()
-                != V195_RELEASE_SHA256.get(relative)
+            and hashlib.sha256(payload).hexdigest() not in {
+                V195_RELEASE_SHA256.get(relative),
+                V196_RELEASE_SHA256.get(relative),
+            }
         ):
             continue
         if tree is None:
@@ -120,6 +124,19 @@ def restore_pre_v196_opencode_carryover_validation(repo: Path) -> None:
         original = tree.read_file(relative)
         assert hashlib.sha256(original).hexdigest() == V195_RELEASE_SHA256[relative]
         path.write_bytes(original)
+
+
+def restore_pre_v197_claude_caller_404(repo: Path) -> None:
+    from scripts.verify_workflow_release import V196_RELEASE_SHA256, VerifiedCommitTree
+
+    root = Path(__file__).resolve().parents[1]
+    relative = ".github/workflows/claude-code-review.yml"
+    path = repo / relative
+    if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        return
+    original = VerifiedCommitTree.open(root, V196_RELEASE_COMMIT).read_file(relative)
+    assert hashlib.sha256(original).hexdigest() == V196_RELEASE_SHA256[relative]
+    path.write_bytes(original)
 
 
 def restore_pre_v194_claude_effort(repo: Path) -> None:
