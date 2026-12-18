@@ -205,6 +205,7 @@ MODEL_SELECTION_VARIABLES_RELEASE = (1, 93)
 CLAUDE_EFFORT_SELECTION_RELEASE = (1, 94)
 FAILED_REVIEW_RETRY_RELEASE = (1, 95)
 OPENCODE_CARRYOVER_VALIDATION_RELEASE = (1, 96)
+CLAUDE_CALLER_404_RELEASE = (1, 97)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -463,6 +464,10 @@ def release_supports_opencode_carryover_validation(ref: str) -> bool:
     """Return whether OpenCode validates legacy carryover before retiring it."""
 
     return _release_version(ref) >= OPENCODE_CARRYOVER_VALIDATION_RELEASE
+
+
+def release_supports_claude_caller_404_guidance(ref: str) -> bool:
+    return _release_version(ref) >= CLAUDE_CALLER_404_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(

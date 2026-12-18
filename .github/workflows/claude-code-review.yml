@@ -710,10 +710,13 @@ jobs:
             };
             const diagnose = async (current, baseline) => {
               try {
+                const recovery = baseline === undefined
+                  ? 'default-branch caller lookup returned HTTP 404. Check the caller path and read permissions.'
+                  : 'recovery: re-dispatch from the default branch (omit --ref) or use the rollout '
+                    + 'fallback path; see docs/workflows/contracts.md#open-work-branches-after-a-fleet-rollout';
                 const message = `running caller pin ${callerPin(current)} / `
                   + `default-branch caller pin ${callerPin(baseline)} / `
-                  + 'recovery: re-dispatch from the default branch (omit --ref) or use the rollout '
-                  + 'fallback path; see docs/workflows/contracts.md#open-work-branches-after-a-fleet-rollout';
+                  + recovery;
                 core.notice(message);
                 await core.summary.addRaw(`workflow_validation_mismatch: ${message}\n`).write();
               } catch {}

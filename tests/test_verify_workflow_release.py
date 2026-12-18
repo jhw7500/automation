@@ -34,6 +34,7 @@ from release_fixture_helpers import (
     V193_RELEASE_COMMIT,
     V194_RELEASE_COMMIT,
     V195_RELEASE_COMMIT,
+    V196_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -52,6 +53,7 @@ from release_fixture_helpers import (
     restore_pre_v194_claude_effort,
     restore_pre_v195_failed_review_retry,
     restore_pre_v196_opencode_carryover_validation,
+    restore_pre_v197_claude_caller_404,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -1192,8 +1194,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v196_release_repo(tmp_path):
-    repo = tmp_path / "v196-release"
+def v197_release_repo(tmp_path):
+    repo = tmp_path / "v197-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1209,6 +1211,13 @@ def v196_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.97 Claude caller lookup diagnostic")
+
+
+@pytest.fixture
+def v196_release_repo(v197_release_repo):
+    repo, _ = v197_release_repo
+    restore_pre_v197_claude_caller_404(repo)
     return repo, commit(repo, "v1.96 OpenCode carryover validation candidate")
 
 
@@ -1375,6 +1384,20 @@ def test_v195_candidate_and_published_v194_bytes_are_mutually_exclusive(
         release_verifier.verify_commit_content(ROOT, "v1.94", V194_RELEASE_COMMIT)
         == V194_RELEASE_COMMIT
     )
+
+
+def test_v197_claude_caller_404_release_boundary(v197_release_repo):
+    supports = release_inventory.release_supports_claude_caller_404_guidance
+    assert not supports("v1.96.99")
+    assert supports("v1.97") and supports("v1.97.1")
+    repo, current = v197_release_repo
+    verify = release_verifier.verify_commit_content
+    assert verify(repo, "v1.97", current) == current
+    assert verify(ROOT, "v1.96", V196_RELEASE_COMMIT) == V196_RELEASE_COMMIT
+    with pytest.raises(ReleaseVerificationError):
+        verify(repo, "v1.96", current)
+    with pytest.raises(ReleaseVerificationError):
+        verify(ROOT, "v1.97", V196_RELEASE_COMMIT)
 
 
 def test_v196_candidate_and_published_v195_bytes_are_mutually_exclusive(

@@ -77,6 +77,7 @@ from scripts.workflow_release_inventory import (
     release_supports_claude_effort_selection,
     release_supports_failed_review_retry,
     release_supports_opencode_carryover_validation,
+    release_supports_claude_caller_404_guidance,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -6431,6 +6432,8 @@ def _verify_review_invocation_budget(
                       _load_release_yaml(payload, reject_duplicate_keys=True))
             _fallback_parsed_seal(relative, parsed, ref)
             expected = EXPECTED_CLAUDE_FALLBACK_SHA256[relative]
+            if not release_supports_claude_caller_404_guidance(ref):
+                expected = V196_RELEASE_SHA256.get(relative, expected)
             if not release_supports_opencode_carryover_validation(ref):
                 expected = V195_RELEASE_SHA256.get(relative, expected)
             if not release_supports_failed_review_retry(ref):
@@ -7997,7 +8000,7 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "cbcf4dd73bfaabaa66e99f5e12e567646f1151a24da76782c0204ec7832e0e1e",
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
-    ".github/workflows/claude-code-review.yml": "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
+    ".github/workflows/claude-code-review.yml": "7e309571cd2e4221eb7eee8363e0d9382690fd9eed2e05fef784696c5d70e459",
     ".github/workflows/opencode-auto-review.yml": "b3e7ba0eccfdd420650d27f7973296b6f5b026615635c539442308c71a290477",
     ".github/actions/recover-opencode-review/evidence.py": "085b3366a00ecd83af98410c1a3b2ae056e0f444579309e86cec9afd0990d170",
     ".github/actions/recover-opencode-review/replay.js": "54d35674f855c4509119582b277cc112dfe62aae41180feceb05ee06309a5098",
@@ -8010,9 +8013,17 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "20bd0068377f1a317cf7ba0dec372865fb767cde4b9d24b13a58b6d808dcf7e9",
     ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
-    ".github/workflows/claude-code-review.yml": "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
+    ".github/workflows/claude-code-review.yml": "d0edbd78625aa353c7e0d9d682c4669d301a5b7e2bca724d5128a7c88914a0c8",
     ".github/workflows/opencode-auto-review.yml": "23fa77993541accb13904777a588bc8cff2c9f2e2454f4c3e5f938e6d023880e",
     ".github/actions/recover-opencode-review/evidence.py": "5e0cc0b2caf39e193354a91867c72979eb0bc20a069d42cdd84675e436cd48ab",
+}
+V196_RELEASE_SHA256 = {
+    ".github/workflows/claude-code-review.yml":
+        "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
+}
+V196_RELEASE_PARSED_SHA256 = {
+    ".github/workflows/claude-code-review.yml":
+        "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
 }
 V195_RELEASE_SHA256 = {
     ".github/workflows/opencode-auto-review.yml":
@@ -8050,7 +8061,7 @@ V194_RELEASE_PARSED_SHA256 = {
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/claude.yml": "70204ba208325079ac9833e2aea5ae182940fa36fefc77767792def9e5cdd724",
-    ".github/workflows/claude-code-review.yml": "f14e5fbee1e2a19a958a18442b66591b8d3dac7d82b4690500f4507cb674869b",
+    ".github/workflows/claude-code-review.yml": "7e309571cd2e4221eb7eee8363e0d9382690fd9eed2e05fef784696c5d70e459",
     ".github/workflows/gemini-review.yml": "d8557d1f6ac5f6d1ab07ccd5b3bdd8f4711224a157eb9c162e85dc8b7dd1396f",
     ".github/workflows/gemini-auto-review.yml": "86f6692312dd40cc9d3b456d75da46f2aa18595067a67ee374adca1ea454b9a3",
     ".github/workflows/gemini-chat.yml": "5a957b945c59e74adb7e30cf86c110ace9dd5559e3a387da07e4e3afdd906fc6",
@@ -8062,7 +8073,7 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
     ".github/workflows/claude.yml": "b5f8bc745ebe436fc822f582da8a66a4ef1f9c0c761d6ef9cc9d8630e5511dbf",
-    ".github/workflows/claude-code-review.yml": "0415fa437eb717fe53d8e9d75be3eda9031e2985411229777ba7ed08caa611aa",
+    ".github/workflows/claude-code-review.yml": "d0edbd78625aa353c7e0d9d682c4669d301a5b7e2bca724d5128a7c88914a0c8",
     ".github/workflows/gemini-review.yml": "bcd96c84fa7a79ddf531663371e92d262e7670ca5d05f759f97e7c11cefeae94",
     ".github/workflows/gemini-auto-review.yml": "7c4621f5795b202f5c3b9465c63b1a7b04525c61cbbf3b4a52423ccee9370a36",
     ".github/workflows/gemini-chat.yml": "6e436eb8791b50c6c873b6f595bac47c5d7c1333091ef52d35f0194bba006b18",
@@ -8306,6 +8317,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_claude_caller_404_guidance(ref):
+        expected = V196_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_opencode_carryover_validation(ref):
         expected = V195_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_failed_review_retry(ref):
@@ -8686,6 +8699,8 @@ def verify_claude_rollout_fallback_contract(
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_claude_caller_404_guidance(ref):
+                expected = V196_RELEASE_SHA256.get(relative, expected)
             if not release_supports_opencode_carryover_validation(ref):
                 expected = V195_RELEASE_SHA256.get(relative, expected)
             if not release_supports_failed_review_retry(ref):
@@ -8935,6 +8950,9 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
         )
     expected_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256)
     expected_parsed_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256)
+    if not release_supports_claude_caller_404_guidance(ref):
+        expected_sha256.update(V196_RELEASE_SHA256)
+        expected_parsed_sha256.update(V196_RELEASE_PARSED_SHA256)
     if not release_supports_opencode_carryover_validation(ref):
         expected_sha256.update(V195_RELEASE_SHA256)
         expected_parsed_sha256.update(V195_RELEASE_PARSED_SHA256)
