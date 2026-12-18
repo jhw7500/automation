@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const childProcess = require('node:child_process');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
 const approved = new Set(['b8804d0c387e4f7e554443a1d0edd5862d9c4b1c1435de4140c621c241a25df5',
+  '98c6f272b338027ed3e2662cad41782b2ae9a58ee7fb4dedc5d3636cbd2de41b',
   '1a1103dd41ed82f41d1785974c0dfb0bd2f4a7716bb5b5f49370f55d96105d6f',
   'c7e42426be60f4386c48bbb11ed06ea45ee8d18f8349dec70eba03092cbbcee1',
   '392337a3807f9db7fb3166c8acf521f9b4179d4ba1d801b44cf84d1ed81f957d',

@@ -22015,7 +22015,14 @@ def test_opencode_new_finding_with_valid_severity_is_still_published(tmp_path, s
 
 @node_required
 @pytest.mark.parametrize("heading", ("#### [LOW] Legacy note", "#### Legacy note"))
-def test_opencode_severity_less_prior_block_is_dropped_when_carried(tmp_path, heading):
+@pytest.mark.parametrize(
+    ("git_failure", "added_line"),
+    [(False, "changed"), (False, "added line 1"), (True, "added line 1")],
+    ids=("stale", "valid", "git-error"),
+)
+def test_opencode_checks_anchor_before_dropping_severity_less_prior_block(
+    tmp_path, heading, git_failure, added_line
+):
     """v1.71-v1.81 이 ID 없이 발행한 severity 없는 블록은 캐리오버되지 않는다 (#156).
 
     그 블록은 기각이 지목할 수 없으므로, 모델이 `Still open` 으로 옮겨 실을 때마다
@@ -22044,11 +22051,19 @@ def test_opencode_severity_less_prior_block_is_dropped_when_carried(tmp_path, he
         tmp_path,
         [prior],
         [prior, _bot("github-actions[bot]", current, 10, updated="u2")],
+        git_failure=git_failure,
+        git_diff=f"@@ -1,0 +1,1 @@\n+{added_line}\n",
     )
 
     body = next(call[1]["body"] for call in calls if call[0] == "create")
     outputs = {call[1]: call[2] for call in calls if call[0] == "output"}
     state = json.loads(re.search(r"<!-- automation-state:(\{.*\}) -->", body).group(1))
+
+    if git_failure:
+        assert state["attempt_status"] == "failure"
+        assert state["successful_head"] == head
+        assert "- Reason: anchor_out_of_scope" in body
+        return
 
     assert state["attempt_status"] == "success"
     assert "Legacy note" not in body
