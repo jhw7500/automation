@@ -635,7 +635,10 @@ new targets, config drift, template edits, mode changes or any other difference.
 
    This read-only check clones the selected base, checks old release parity,
    validates the new render with actionlint and compares the remote commit
-   tree with the plan. The allowed substitutions are the two unquoted
+   tree with the plan. It checks the fetched commit's title and Change Evidence
+   v1 body locally and rejects automatic-message exemptions. The shared audit
+   job is advisory and can succeed even when it reports a violation.
+   The allowed substitutions are the two unquoted
    top-level identity fields and full SHAs on central workflow `uses` lines.
    Use the exact title printed after the head SHA on the `ELIGIBLE` line.
 3. The controller groups eligible heads for one explicit batch off approval

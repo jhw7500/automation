@@ -1,3 +1,4 @@
+import subprocess
 from dataclasses import replace
 from pathlib import PurePosixPath
 from types import SimpleNamespace
@@ -115,7 +116,8 @@ def test_no_partial_authorization(flags):
 
 
 @pytest.mark.parametrize("failure", ["none", "old drift", "new change", "base moved", "unknown base",
-                                     "wrong ref", "wrong commit", "wrong repo", "wrong branch"])
+                                     "wrong ref", "wrong commit", "wrong repo", "wrong branch",
+                                     "invalid message", "auto message"])
 def test_verify_binds_render_and_remote_branch(monkeypatch, tmp_path, failure):
     profile = SimpleNamespace(additional_branches=("ported",))
     config = SimpleNamespace(owner="jhw7500", profiles={"example": profile})
@@ -148,6 +150,19 @@ Refs https://github.com/jhw7500/automation/issues/168
     body.write_text(body.read_text().replace("### Changes", "### Changes\n" + marker))
     args = SimpleNamespace(repo="example", base="other" if failure == "unknown base" else "ported",
                            base_sha=BASE, head=HEAD, actionlint=None, body_file=body)
+    def git(*cmd):
+        return subprocess.check_output(["git", *cmd], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    message = pin.fleet_git.commit_message(NEW.ref, change_reference="https://github.com/jhw7500/automation/pull/269")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+        "commit", "--allow-empty", "--no-gpg-sign", "-m", message)
+    if failure in ("invalid message", "auto message"):
+        invalid = "Merge branch 'other'" if failure == "auto message" else "ci: missing evidence"
+        git("-c", "user.name=Test", "-c", "user.email=test@example.com",
+            "commit", "--allow-empty", "--no-gpg-sign", "-m", invalid)
+    args.head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", "HEAD^" if failure in ("invalid message", "auto message") else "HEAD")
     snap = SimpleNamespace(path=tmp_path, default_branch="main", base_sha=BASE)
     monkeypatch.setattr(pin.fleet_git, "clone_branch", lambda *a: snap)
     monkeypatch.setattr(pin.fleet_git, "refetch_branch", lambda s: HEAD if failure == "base moved" else BASE)
@@ -170,7 +185,7 @@ Refs https://github.com/jhw7500/automation/issues/168
         return
     result = pin.verify(args, old, new, tmp_path)
     assert result.branch == pin.fleet.rollout_branch(NEW.ref, "ported", "main")
-    assert calls == [plan, ((snap, HEAD, BASE, plan), result.branch)]
+    assert calls == [plan, ((snap, args.head, BASE, plan), result.branch)]
     assert result.body == body.read_text()
 
 @pytest.mark.parametrize("parents", [[], [HEAD, BASE], ["5" * 40, HEAD], [BASE, "6" * 40]])

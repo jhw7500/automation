@@ -4,10 +4,12 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import time
 
 from scripts import rollout_workflow_fleet as fleet, workflow_fleet_git as fleet_git
+from scripts.check_commit_message import check_message
 from scripts.prepare_workflow_rollout import FileChange, RolloutError
 from scripts.validate_change_evidence import validate_text
 from scripts.workflow_catalog import CatalogError, configured_branch_targets, validate_resolved_branch_targets
@@ -85,6 +87,16 @@ def verify(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> Tar
                                   bootstrap=False)
     branch = fleet.rollout_branch(new.ref, args.base, snapshot.default_branch)
     fleet.validate_existing_branch(snapshot, args.head, args.base_sha, plan, branch=branch)
+    # The shared audit is advisory. Check the fetched commit, not the checked-out base.
+    commit = subprocess.run(
+        ["git", "--no-replace-objects", "cat-file", "commit", args.head],
+        cwd=snapshot.path, env=fleet_git.child_env(), capture_output=True,
+    )
+    if commit.returncode:
+        raise Blocked("cannot read the rollout commit")
+    evidence = check_message(commit.stdout.partition(b"\n\n")[2].decode("utf-8"))
+    if evidence["auto"] or not evidence["valid"]:
+        raise Blocked("rollout commit requires a valid title and Change Evidence v1")
     if fleet_git.refetch_branch(snapshot) != args.base_sha:
         raise Blocked("base moved during validation")
     body = args.body_file.read_text(encoding="utf-8")
