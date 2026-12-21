@@ -110,6 +110,14 @@ PATH=/usr/bin:/bin /usr/bin/gh pr create --base main --title "<title>" --body-fi
 
 ## 릴리스와 롤아웃
 
+- 중앙 릴리스와 기본 버전 갱신은 기존 심사·리뷰·CI를 유지한다. 소비자 일괄 배포는
+  `docs/workflow-fleet-rollout.md`의 「Pin-only consumer updates」를 먼저 적용한다.
+  `python3 -m scripts.pin_only_rollout`이 검증한 버전·SHA 전용 대상은 훅에서 필요한
+  off 승인을 묶어 받고, 컨트롤러가 각 저장소의 정식 명령으로 `review:skip` 초안 PR을
+  생성한다. 별도 AI 리뷰 요청 없이 라벨과 본문 확인 후 ready로 전환하고 동일 도구에
+  `--pr`과 `--confirm`을 주어 CI 통과 후 자동 머지한다. 대상별 승인 조건은 유지한다.
+  검증에 실패하거나 다른 변경이 섞인 대상은 별도 심사한다. 배포 후 전체 감사를 실행한다.
+
 - 태그는 릴리스 절차로 한 번 만들고 옮기지 않는다. 소비자는 태그가 가리키는 커밋 SHA에 pin한다.
 - fleet 롤아웃이 끝나면 `scripts/workflow-config.json`의 `automation_ref`를 올리고
   `tests/test_workflow_catalog.py`의 기대값도 같이 고친다 (예: `chore(workflows): default rollout to v1.83`).

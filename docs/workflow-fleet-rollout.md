@@ -599,6 +599,78 @@ keeps every configured target visible and blocked on the same inconsistency, rat
 reporting duplicate targets as current. Bootstrap remains default-only. Completion for the
 current schema-v2 fleet is `current=17`, `drift=0`, and `blocked=0`.
 
+### Pin-only consumer updates
+
+For an approved fleet rollout, keep central Tribunal, review and CI. Once the
+central change has merged, verify both immutable annotated tags. Run the full
+fleet plan first. The following path is for updates between verified releases
+of already managed repositories. Use the regular review path for bootstrap,
+new targets, config drift, template edits, mode changes or any other difference.
+
+1. For each planned target use the exact single commit produced from the
+   observed base and the validated render. Use the branch returned by
+   `rollout_workflow_fleet.rollout_branch(to_ref, base, default_branch)`.
+   Preserve the release reference in the commit and PR evidence. Respect
+   repository-specific push and merge approvals. Push the topic branch only.
+2. Prepare and validate a private Change Evidence v1 body with `jhw-pr`.
+   Start the Changes field with this exact line, substituting the owner/repo,
+   branch, new tag and its full commit. Keep the backticks and omit any blank
+   line between the heading and the first bullet.
+
+   ```markdown
+   ### Changes
+   - Fleet target `jhw7500/wlan-package` `master` `v1.97` `8c7c5a19b2ff8cdaf3b62328ead4c7c9a7629a61`
+   ```
+
+   From the central checkout, use the approved manifest base, the pushed
+   commit and that exact body snapshot. Keep those inputs for both calls.
+   The example uses Bash and expects the two tags to exist locally and on origin.
+
+   ```bash
+   target=(--from-ref "$OLD_TAG" --to-ref "$NEW_TAG" --repo "$REPO"
+           --base "$BASE" --base-sha "$BASE_SHA" --head "$HEAD_SHA"
+           --body-file "$VALIDATED_BODY")
+   python3 -m scripts.pin_only_rollout "${target[@]}"
+   ```
+
+   This read-only check clones the selected base, checks old release parity,
+   validates the new render with actionlint and compares the remote commit
+   tree with the plan. The allowed substitutions are the two unquoted
+   top-level identity fields and full SHAs on central workflow `uses` lines.
+   Use the exact title printed after the head SHA on the `ELIGIBLE` line.
+3. The controller groups eligible heads for one explicit batch off approval
+   when the installed Tribunal requires it. Apply each approved, snapshot-bound
+   off grant through the installed workflow. A changed head needs a fresh
+   decision. Keep the usual gates for ineligible targets.
+4. For each approved target the controller creates a draft through the canonical
+   Tribunal PR command from the consumer checkout with `--draft --label review:skip`,
+   the selected base, printed title and validated body. Verify the published
+   draft, both OIDs and skip label before marking ready. Do not request Codex,
+   Gemini or another App. The label controls managed workflows only. Independently
+   configured GitHub Apps may still run. Never use the general publisher to
+   open a second PR for the same branch.
+5. For a ready PR with merge authority, run the same check with its number.
+   The controller can run separate targets in parallel after the canary.
+
+   ```bash
+   python3 -m scripts.pin_only_rollout "${target[@]}" --pr "$PR" --confirm
+   ```
+
+   The command checks the complete render again, then waits up to 45 minutes
+   by default (`--timeout` in seconds). Two matching polls 30 seconds apart must
+   show a clean merge state, a successful Commit evidence audit and no pending
+   or failed CI. Skipped or neutral checks alone cannot authorize a merge.
+   The merge request pins the head. GitHub does not atomically pin the base,
+   labels or check set with this command. The tool verifies both merge parents
+   after the write. On a mismatch, stop the rollout and audit the merge that
+   already occurred before taking any recovery action. If a label or check changes after the
+   last read, inspect the resulting merge and audit before proceeding.
+   A blocked or uncertain result requires inspection. Refresh a moved base,
+   re-plan and use ordinary review if the update no longer qualifies.
+6. Run the full read-only audit and reconcile every configured branch before
+   changing the central default. Keep the central default change under the
+   normal central review policy.
+
 ### Review, merge, and recovery
 
 Repository owners inspect each diff, run project-specific CI, obtain their normal reviews,
