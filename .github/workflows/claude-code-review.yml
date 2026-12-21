@@ -1138,7 +1138,8 @@ jobs:
               messages = json.loads(data)
               if not isinstance(messages, list) or not messages or messages[-1]["type"] != "result":
                   raise ValueError
-              denials = messages[-1]["permission_denials"]
+              result = messages[-1]
+              denials = result["permission_denials"]
               if not isinstance(denials, list):
                   raise ValueError
               write_seen = any(
@@ -1166,7 +1167,12 @@ jobs:
                       counts[tool if tool in ("Read", "Grep", "Glob", "Bash") else "other"] += 1
               attempts = "attempted" if write_seen else "not_observed"
               denied = ",".join(f"{key}={counts[key]}" for key in sorted(counts)) or "none"
-              return f"write={attempts} denied={denied}"
+              detail = result.get("result")
+              weekly = (
+                  result.get("is_error") is True and result.get("api_error_status") == 429
+                  and isinstance(detail, str) and detail.startswith("You've hit your weekly limit · resets ")
+              )
+              return f"write={attempts} denied={denied}" + (" provider=weekly_limit" if weekly else "")
 
           try:
               summary = summarize()

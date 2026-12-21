@@ -43,7 +43,15 @@ def test_contract_valid_message_passes() -> None:
     assert result["auto"] is False
     assert result["title_findings"] == []
     assert result["evidence_findings"] == []
-    assert result["rules_version"] == "1"
+    assert result["rules_version"] == "2"
+
+
+def test_merge_sentence_in_body_keeps_both_checks() -> None:
+    result = checker.check_message("invalid\n\nMerge the two helpers into one\n")
+    assert not result["auto"]
+    assert not result["valid"]
+    assert result["title_findings"]
+    assert result["evidence_findings"]
 
 
 def test_missing_fields_reported_as_evidence_findings() -> None:

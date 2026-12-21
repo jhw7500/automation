@@ -85,8 +85,9 @@ def test_only_first_line_is_checked() -> None:
         "Auto-merged a into b",
         "1.2.3",
         "v1.2.3",
-        "feat: x\n\nMerge branch 'main'",
-        "feat: x\rMerge branch 'y'",
+        "Merge branch 'main'\n\nBody",
+        "Merge tag 'v1'\r\n\r\nBody",
+        "Merge feature into main\n\nBody",
     ],
 )
 def test_auto_messages(message: str) -> None:
@@ -100,6 +101,14 @@ def test_auto_messages(message: str) -> None:
 )
 def test_non_auto_messages(message: str) -> None:
     assert rules.is_auto_message(message) is False
+
+
+@pytest.mark.parametrize("separator", ["\n\n", "\r", "\r\n", "\u2028", "\u2029"])
+@pytest.mark.parametrize("line", [
+    "Merge branch 'main'", "Merge tag 'v1'", "Merge pull request #1", "Merge the two helpers into one",
+])
+def test_body_merge_does_not_skip_checks(separator: str, line: str) -> None:
+    assert not rules.is_auto_message("feat: x" + separator + line)
 
 
 def test_rules_doc_matches_module() -> None:
