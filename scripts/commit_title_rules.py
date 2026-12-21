@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import re
 
 
-RULES_VERSION = "1"
+RULES_VERSION = "2"
 
 TYPES: tuple[str, ...] = (
     "feat",
@@ -79,17 +79,13 @@ def check_title(message: str) -> tuple[TitleFinding, ...]:
     return tuple(findings)
 
 
-# --- automatic messages: @commitlint/is-ignored 19.8.1 default list ---------
-# JS "." excludes \n \r U+2028 U+2029; JS multiline ^ and $ break on the same set.
+# Adapted from @commitlint/is-ignored 19.8.1, anchored at the start of the message.
 _D = "[^\\n\\r\\u2028\\u2029]"
-_BOL = "(?:\\A|(?<=[\\n\\r\\u2028\\u2029]))"
 _EOL = "(?=[\\n\\r\\u2028\\u2029]|\\Z)"
 
-_MULTILINE_PATTERNS = (
-    _BOL + f"((Merge pull request)|(Merge ({_D}*?) into ({_D}*?)|(Merge branch ({_D}*?)))(?:\\r?\\n)*" + _EOL + ")",
-    _BOL + f"(Merge tag ({_D}*?))(?:\\r?\\n)*" + _EOL,
-)
-_PLAIN_PATTERNS = (
+_AUTO_PATTERNS = (
+    f"Merge pull request|Merge {_D}*? into {_D}*{_EOL}|Merge branch {_D}*{_EOL}",
+    f"Merge tag {_D}*{_EOL}",
     f"^(R|r)evert ({_D}*)",
     f"^(R|r)eapply ({_D}*)",
     "^(amend|fixup|squash)!",
@@ -98,9 +94,7 @@ _PLAIN_PATTERNS = (
     f"^Automatic merge({_D}*)",
     f"^Auto-merged ({_D}*?) into ({_D}*)",
 )
-_AUTO_RES = tuple(re.compile(p) for p in _MULTILINE_PATTERNS) + tuple(
-    re.compile(p) for p in _PLAIN_PATTERNS
-)
+_AUTO_RES = tuple(re.compile(p) for p in _AUTO_PATTERNS)
 
 _CHORE_PREFIX_RE = re.compile(r"^chore(\([^)]+\))?:")
 _SEMVER_LEAD_RE = re.compile(r"^v?")
@@ -125,7 +119,7 @@ def _is_semver(value: str) -> bool:
 
 def is_auto_message(message: str) -> bool:
     """True for merge/revert/fixup/release messages that skip every title and evidence rule."""
-    if any(pattern.search(message) for pattern in _AUTO_RES):
+    if any(pattern.match(message) for pattern in _AUTO_RES):
         return True
     first_line = _first_line(message)
     stripped = _CHORE_PREFIX_RE.sub("", first_line, count=1)

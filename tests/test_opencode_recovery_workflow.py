@@ -20,7 +20,7 @@ def node(script, value):
     return json.loads(result.stdout)
 
 
-@pytest.mark.parametrize("force,recover,partial", itertools.product([False, True], [False, True], range(16)))
+@pytest.mark.parametrize("force,recover,partial", list(itertools.product([False, True], [False, True], range(16))))
 def test_recovery_dispatch_excludes_every_provider_route(force, recover, partial):
     caller = workflow("examples/baseline-workflows/.github/workflows/opencode-auto-review.yml")
     names = ["recovery_original_run_id", "recovery_original_run_attempt",

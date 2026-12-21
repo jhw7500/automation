@@ -1010,6 +1010,12 @@ raw paths, commands and review content. A missing, unsafe, incomplete or unreada
 trace, or one over 8 MiB, produces `trace=unavailable`. The notice does not change
 the review outcome, publication rules or budget.
 
+Starting with v1.97, the notice appends `provider=weekly_limit` when the final
+result has `is_error: true`, `api_error_status: 429` and a result string starting
+with `You've hit your weekly limit · resets ` (including the trailing space).
+The notice omits the provider text and reset time. Other 429 responses retain
+the existing diagnostic.
+
 Publication requires successful provider execution, a nonempty UTF-8 regular file of at most 65,536 bytes, a
 current PR head and a comment that fits the existing size limit. The workflow owns the state
 envelope, stale-run checks, failure preservation, unchanged reuse and invocation budget.

@@ -3222,6 +3222,27 @@ def test_claude_missing_candidate_diagnostic(tmp_path, case):
         assert "trace=unavailable" in result.stdout
 
 
+@pytest.mark.parametrize("error,status,detail,expected", [
+    (True, 429, "You've hit your weekly limit · resets 5am (UTC)\n::error::private-data", " provider=weekly_limit"),
+    (True, 429, "Rate limited", ""),
+    (True, 429, None, ""),
+    (True, 500, "You've hit your weekly limit · resets 5am (UTC)", ""),
+    (False, 429, "You've hit your weekly limit · resets 5am (UTC)", ""),
+])
+def test_claude_missing_candidate_diagnostic_weekly_limit(tmp_path, error, status, detail, expected):
+    step = _step(_load("claude-code-review.yml"), "claude-review", "Diagnose missing Claude candidate")
+    trace = tmp_path / "claude-execution-output.json"
+    trace.write_text(json.dumps([{"type": "result", "permission_denials": [], "is_error": error,
+                                 "api_error_status": status, "result": detail}]))
+    result = subprocess.run(
+        ["bash", "-c", step["run"]], capture_output=True, text=True, check=True,
+        env={**os.environ, "GITHUB_WORKSPACE": str(tmp_path / "checkout"), "RUNNER_TEMP": str(tmp_path),
+             "EXECUTION_FILE": str(trace)},
+    )
+    assert result.stdout == f"::notice::candidate_missing write=not_observed denied=none{expected}\n"
+    assert result.stderr == ""
+
+
 def test_claude_prompt_requests_freeform_markdown_without_workflow_metadata():
     prompt = _step(
         _load("claude-code-review.yml"), "claude-review", "Run Claude Code Review"

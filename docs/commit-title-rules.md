@@ -9,7 +9,7 @@ jhw7500 fleet의 커밋 제목 규칙 정본 산문이다. 구현은 `scripts/co
 
 ## RULES_VERSION
 
-`RULES_VERSION = "1"`. 규칙 집합이 바뀔 때만 올린다.
+`RULES_VERSION = "2"`. 규칙 집합이 바뀔 때만 올린다.
 
 ## 헤더 문법
 
@@ -57,11 +57,11 @@ jhw7500 fleet의 커밋 제목 규칙 정본 산문이다. 구현은 `scripts/co
 
 ## 자동 메시지
 
-commitlint `@commitlint/is-ignored` 19.8.1의 기본 목록이다. 아래에 맞으면 제목 규칙과 validator를 모두 건너뛴다.
-JS 정규식과 같은 뜻으로 옮겼다(`.`와 멀티라인 `^`·`$`는 `\n`, `\r`, `U+2028`, `U+2029`를 줄 끝으로 본다).
+commitlint `@commitlint/is-ignored` 19.8.1의 기본 목록을 바탕으로 한다. 메시지 시작에서 다음 패턴에 맞으면 제목 규칙과 validator를 모두 건너뛴다.
+`.`와 `$`는 `\n`, `\r`, `U+2028`, `U+2029`를 줄 끝으로 본다.
 
-1. `^((Merge pull request)|(Merge (.*?) into (.*?)|(Merge branch (.*?)))(?:\r?\n)*$)` (multiline)
-2. `^(Merge tag (.*?))(?:\r?\n)*$` (multiline)
+1. `^(Merge pull request|Merge .*? into .*$|Merge branch .*$)`
+2. `^Merge tag .*$`
 3. `^(R|r)evert (.*)`
 4. `^(R|r)eapply (.*)`
 5. `^(amend|fixup|squash)!`
@@ -71,8 +71,8 @@ JS 정규식과 같은 뜻으로 옮겼다(`.`와 멀티라인 `^`·`$`는 `\n`,
 9. `^Automatic merge(.*)`
 10. `^Auto-merged (.*?) into (.*)`
 
-자동 메시지의 멀티라인 패턴은 본문 줄에도 맞는다(is-ignored와 같다). 자동 메시지는 제목 규칙과 validator를 모두 건너뛰므로
-게이트도 CI audit도 그런 커밋을 검사하지 않는다.
+규칙 버전 2부터 1·2번은 메시지 시작에서만 적용한다. 버전 1과 commitlint에서는 본문에
+`Merge the two helpers into one` 같은 문장이 있어도 검사를 생략했다. 버전 2에서는 이 경우 제목과 변경 증거를 모두 검사한다.
 
 ## 알려진 차이
 
