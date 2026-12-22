@@ -60,6 +60,10 @@ audit errors also emit warning annotations; they do not fail the job. Setup and 
 failures converge on the same warning-and-summary result instead of becoming a required
 quality gate.
 
+From v1.98, a commit whose message cannot be read or checked keeps its own row with the
+verdict `판정 불가` and a warning annotation, and the other commits keep their results.
+When an internal error leaves no audited commit, the table shows `판정 불가` instead of `ok`.
+
 The summary identifies the immutable automation commit and the SHA-256 digests returned
 by `scripts/check_commit_message.py`. The reusable workflow resolves that commit from
 the current run's single authenticated `referenced_workflows` entry, checks out the

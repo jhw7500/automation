@@ -49,6 +49,7 @@ class AuditRow:
     valid: bool
     title_findings: tuple[str, ...]
     evidence_findings: tuple[str, ...]
+    error: str = ""
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,7 @@ class AuditReport:
     rows: tuple[AuditRow, ...]
     notes: tuple[str, ...]
     sources: dict[str, str]
+    failed: bool = False
 
 
 def _validated_sha(value: object, field: str) -> str:
@@ -176,8 +178,22 @@ def audit(repo_dir: Path, shas: list[str]) -> AuditReport:
     sources: dict[str, str] | None = None
     for index, raw_sha in enumerate(shas):
         sha = _validated_sha(raw_sha, f"shas[{index}]")
-        message = _run_git(repo_dir, "log", "-1", "--format=%B", sha, "--").decode("utf-8")
-        checked = checker.check_message(message)
+        try:
+            message = _run_git(repo_dir, "log", "-1", "--format=%B", sha, "--").decode("utf-8")
+            checked = checker.check_message(message)
+        except Exception as error:  # noqa: BLE001 - one commit must not discard the others
+            rows.append(
+                AuditRow(
+                    sha=sha,
+                    title="",
+                    auto=False,
+                    valid=False,
+                    title_findings=(),
+                    evidence_findings=(),
+                    error=f"{type(error).__name__}: {error}",
+                )
+            )
+            continue
         current_sources = dict(checked["sources"])
         if sources is None:
             sources = current_sources
@@ -232,19 +248,29 @@ def render_summary(report: AuditReport, *, automation_commit: str) -> str:
     for row in report.rows:
         title_findings = ", ".join(row.title_findings) or "-"
         evidence_findings = ", ".join(row.evidence_findings) or "-"
-        verdict = "auto" if row.auto else "ok" if row.valid else "위반"
+        title = f"커밋을 판정하지 못함: {row.error}" if row.error else row.title
+        verdict = (
+            "판정 불가" if row.error
+            else "auto" if row.auto
+            else "ok" if row.valid
+            else "위반"
+        )
         lines.append(
             "| "
             + " | ".join(
                 _markdown_cell(value)
                 for value in (
-                    row.sha[:7], row.title, title_findings, evidence_findings, verdict
+                    row.sha[:7], title, title_findings, evidence_findings, verdict
                 )
             )
             + " |"
         )
     if not report.rows:
-        lines.append("| - | 감사할 커밋 없음 | - | - | ok |")
+        lines.append(
+            "| - | 커밋을 감사하지 못함 | - | - | 판정 불가 |"
+            if report.failed
+            else "| - | 감사할 커밋 없음 | - | - | ok |"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -257,7 +283,10 @@ def render_annotations(report: AuditReport) -> list[str]:
     for row in report.rows:
         if row.valid or row.auto:
             continue
-        codes = ",".join((*row.title_findings, *row.evidence_findings))
+        codes = (
+            f"undetermined: {row.error}" if row.error
+            else ",".join((*row.title_findings, *row.evidence_findings))
+        )
         annotations.append(
             f"::warning title=commit-evidence-audit::{row.sha[:7]} "
             f"{_command_message(codes)}"
@@ -270,6 +299,7 @@ def _error_report(error: Exception) -> AuditReport:
         (),
         (f"감사 내부 오류: {type(error).__name__}: {error}",),
         {},
+        failed=True,
     )
 
 

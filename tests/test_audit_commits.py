@@ -272,3 +272,101 @@ def test_non_utf8_commit_message_is_warning_not_failure(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "::warning title=commit-evidence-audit::" in result.stdout
     assert "UnicodeDecodeError" in summary.read_text()
+
+
+def raw_commit(repo: Path, parent: str, message: bytes) -> str:
+    """Store a commit whose message bytes git does not re-encode."""
+    tree = git(repo, "show", "-s", "--format=%T", parent)
+    body = (
+        f"tree {tree}\nparent {parent}\n"
+        "author Audit <a@example.invalid> 1700000000 +0000\n"
+        "committer Audit <a@example.invalid> 1700000000 +0000\n\n"
+    ).encode() + message
+    return subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=body,
+        capture_output=True,
+        check=True,
+    ).stdout.decode().strip()
+
+
+def run_push_audit(
+    tmp_path: Path, repo: Path, before: str, after: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps({"before": before, "after": after}))
+    summary = tmp_path / "summary.md"
+    result = run_cli(
+        "--repo-dir", str(repo),
+        "--event-name", "push",
+        "--event-path", str(event_path),
+        "--automation-commit", "b" * 40,
+        "--summary-path", str(summary),
+    )
+    return result, summary.read_text(encoding="utf-8")
+
+
+def result_rows(summary: str) -> list[str]:
+    return summary.split("| --- | --- | --- | --- | --- |\n", 1)[1].splitlines()
+
+
+def test_unreadable_commit_keeps_other_results(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    base = linear_commits(repo, 1)[0]
+    commit(repo, "wip bad title")
+    first = git(repo, "rev-parse", "HEAD")
+    unreadable = raw_commit(repo, first, "제목 없음\n".encode("cp949"))
+    git(repo, "reset", "-q", "--hard", unreadable)
+    commit(repo, "another bad title")
+    last = git(repo, "rev-parse", "HEAD")
+
+    result, summary = run_push_audit(tmp_path, repo, base, last)
+
+    assert result.returncode == 0
+    rows = result_rows(summary)
+    assert [row.split(" | ")[0] for row in rows] == [
+        f"| {sha[:7]}" for sha in (first, unreadable, last)
+    ]
+    assert rows[0].endswith("| 위반 |") and rows[2].endswith("| 위반 |")
+    assert rows[1].endswith("| 판정 불가 |") and "UnicodeDecodeError" in rows[1]
+    annotations = result.stdout.splitlines()
+    assert len(annotations) == 3
+    for sha, annotation in zip((first, unreadable, last), annotations):
+        assert annotation.startswith(
+            f"::warning title=commit-evidence-audit::{sha[:7]} "
+        )
+
+
+def test_range_failure_is_not_reported_as_ok(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    head = linear_commits(repo, 1)[0]
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(
+        {"pull_request": {"base": {"sha": "a" * 40}, "head": {"sha": head}}}
+    ))
+    summary_path = tmp_path / "summary.md"
+
+    result = run_cli(
+        "--repo-dir", str(repo),
+        "--event-name", "pull_request",
+        "--event-path", str(event_path),
+        "--automation-commit", "b" * 40,
+        "--summary-path", str(summary_path),
+    )
+
+    assert result.returncode == 0
+    summary = summary_path.read_text(encoding="utf-8")
+    assert "감사 내부 오류" in summary
+    assert "감사할 커밋 없음" not in summary
+    assert result_rows(summary) == ["| - | 커밋을 감사하지 못함 | - | - | 판정 불가 |"]
+
+
+def test_empty_range_is_still_reported_as_ok(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path / "repo")
+    head = linear_commits(repo, 1)[0]
+
+    result, summary = run_push_audit(tmp_path, repo, head, head)
+
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result_rows(summary) == ["| - | 감사할 커밋 없음 | - | - | ok |"]
