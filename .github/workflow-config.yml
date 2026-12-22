@@ -38,7 +38,9 @@ workflows:
   # _self-gemini-auto-review.yml(dogfood)이 호출하는 reusable workflow의 킬 스위치 —
   # 등록이 없으면 fail-open 기본값(true)으로만 돌아 중앙에서 끌 수 없다.
   gemini-auto-review:
-    enabled: true
+    # 꺼 둠: 이 저장소의 API 프로젝트가 무료 등급을 쓸 수 없어 403으로 실패한다.
+    # 결제를 설정하거나 403이 풀린 것을 확인하면 true 로 되돌린다.
+    enabled: false
     description: "Gemini auto PR review (sticky comment; self-dogfood caller)"
 
   # === Claude AI Workflows ===
