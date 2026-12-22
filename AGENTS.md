@@ -31,7 +31,8 @@ python3 -m pytest -q -p no:cacheprovider                                 # 전�
 ```
 
 - 로컬에서는 **대상 테스트와 되돌리기 확인만** 돌린다. 전체 스위트(약 20~25분, 2026-10-06 실측 19~24분)는
-  PR CI `.github/workflows/test-fleet-tools.yml`의 `pytest -q`가 돌린다. 같은 job이 워크플로 YAML
+  PR CI `.github/workflows/test-fleet-tools.yml`의 `pytest -q`가 다섯 job으로 나눠 돌린다
+  (`FLEET_TEST_SHARD=i/5`, `tests/conftest.py`). 같은 job이 워크플로 YAML
   파싱, `scripts/check_workflow_shell_syntax.py`, digest를 검증한 actionlint 1.7.12
   (`-shellcheck= -pyflakes=`)도 실행한다. actionlint 버전·digest의 정본은 그 워크플로다.
 - 변경 증거 검증 (종료코드 0 통과, 1 위반, 2 입출력·버전 오류):

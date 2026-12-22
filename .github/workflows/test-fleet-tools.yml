@@ -66,6 +66,10 @@ jobs:
         run: python -m pytest -q tests/test_commit_title_rules.py tests/test_check_commit_message.py tests/test_audit_commits.py tests/test_change_evidence.py
   pytest:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,6 +91,8 @@ jobs:
           sudo chmod -R go-w "$runtime"
           sudo chmod go-w /opt "$cache" "$cache/Python" "$(dirname "$runtime")"
       - name: Run complete Python suite
+        env:
+          FLEET_TEST_SHARD: ${{ matrix.shard }}/5
         run: pytest -q
       - name: Parse central and canonical workflow YAML
         shell: bash
