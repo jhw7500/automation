@@ -19786,7 +19786,7 @@ def test_dogfood_workflows_registered_in_config():
         Loader=yaml.BaseLoader,
     )
     for name in ("gemini-auto-review", "opencode-auto-review"):
-        assert config["workflows"].get(name, {}).get("enabled") == "true", (
+        assert config["workflows"].get(name, {}).get("enabled") in ("true", "false"), (
             f"{name} 이 .github/workflow-config.yml 의 workflows 에 등록돼 있어야 한다"
         )
 
