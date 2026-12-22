@@ -43,6 +43,13 @@ python3 scripts/validate_change_evidence.py --kind pull-request --expected-versi
 python3 scripts/validate_change_evidence.py --kind issue --expected-version v1 --path <issue-file>
 ```
 
+- 리뷰 성적 집계 — 읽기 전용. 리뷰어별 성공률·실패 사유·비용·Codex와 겹친 지적을 보여 준다. 읽지 못한
+  값이 있으면 종료코드 1이다. 각 숫자의 정의는 스크립트 머리말에 있다:
+
+```bash
+python3 scripts/review_scorecard.py --since 2026-12-08 --json <path>
+```
+
 - 릴리스 검증 — 태그와 기대 커밋이 일치하는지 본다 (루트에서 모듈로 실행):
 
 ```bash
