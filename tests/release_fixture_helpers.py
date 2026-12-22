@@ -35,6 +35,11 @@ V193_RELEASE_COMMIT = "fb561706ccd287f860bf3700c0e12ae56f2ec8ff"
 V194_RELEASE_COMMIT = "b475dd382347f35a3f7a4ffb1a84e75de74e2561"
 V195_RELEASE_COMMIT = "d4d53be187b2e16c3fb29d022f7a895a8ec06a18"
 V196_RELEASE_COMMIT = "940c41752162dbee0e913e6f5e9c319e23b87f69"
+V197_RELEASE_COMMIT = "8c7c5a19b2ff8cdaf3b62328ead4c7c9a7629a61"
+PRE_V198_CLAUDE_ACTION_FILES = (
+    ".github/workflows/claude.yml",
+    ".github/workflows/claude-code-review.yml",
+)
 PRE_V196_OPENCODE_CARRYOVER_VALIDATION_FILES = (
     ".github/workflows/opencode-auto-review.yml",
     ".github/actions/recover-opencode-review/evidence.py",
@@ -84,10 +89,12 @@ def restore_pre_v195_failed_review_retry(repo: Path) -> None:
         V194_RELEASE_SHA256,
         V195_RELEASE_SHA256,
         V196_RELEASE_SHA256,
+        V197_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
     root = Path(__file__).resolve().parents[1]
+    restore_pre_v198_claude_action(repo)
     tree = None
     for relative in PRE_V195_FAILED_REVIEW_RETRY_FILES:
         path = repo / relative
@@ -99,6 +106,7 @@ def restore_pre_v195_failed_review_retry(repo: Path) -> None:
             and hashlib.sha256(payload).hexdigest() not in {
                 V195_RELEASE_SHA256.get(relative),
                 V196_RELEASE_SHA256.get(relative),
+                V197_RELEASE_SHA256.get(relative),
             }
         ):
             continue
@@ -126,13 +134,38 @@ def restore_pre_v196_opencode_carryover_validation(repo: Path) -> None:
         path.write_bytes(original)
 
 
-def restore_pre_v197_claude_caller_404(repo: Path) -> None:
-    from scripts.verify_workflow_release import V196_RELEASE_SHA256, VerifiedCommitTree
+def restore_pre_v198_claude_action(repo: Path) -> None:
+    """Restore authenticated v1.97 Claude action pins."""
+    from scripts.verify_workflow_release import V197_RELEASE_SHA256, VerifiedCommitTree
 
     root = Path(__file__).resolve().parents[1]
+    tree = None
+    for relative in PRE_V198_CLAUDE_ACTION_FILES:
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V197_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == V197_RELEASE_SHA256[relative]
+        path.write_bytes(original)
+
+
+def restore_pre_v197_claude_caller_404(repo: Path) -> None:
+    from scripts.verify_workflow_release import (
+        V196_RELEASE_SHA256,
+        V197_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    restore_pre_v198_claude_action(repo)
     relative = ".github/workflows/claude-code-review.yml"
     path = repo / relative
-    if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+    if (
+        not path.is_file()
+        or hashlib.sha256(path.read_bytes()).hexdigest() != V197_RELEASE_SHA256[relative]
+    ):
         return
     original = VerifiedCommitTree.open(root, V196_RELEASE_COMMIT).read_file(relative)
     assert hashlib.sha256(original).hexdigest() == V196_RELEASE_SHA256[relative]
@@ -144,6 +177,7 @@ def restore_pre_v194_claude_effort(repo: Path) -> None:
     from scripts.verify_workflow_release import (
         V193_RELEASE_SHA256,
         V194_RELEASE_SHA256,
+        V197_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
@@ -157,8 +191,10 @@ def restore_pre_v194_claude_effort(repo: Path) -> None:
         payload = path.read_bytes()
         if (
             payload != (root / relative).read_bytes()
-            and hashlib.sha256(payload).hexdigest()
-                != V194_RELEASE_SHA256.get(relative)
+            and hashlib.sha256(payload).hexdigest() not in {
+                V194_RELEASE_SHA256.get(relative),
+                V197_RELEASE_SHA256.get(relative),
+            }
         ):
             continue
         if tree is None:

@@ -917,7 +917,7 @@ jobs:
       - name: Run Claude Code Review
         id: claude-review
         if: ${{ steps.prepare-diff.outputs.diff-ready == 'true' && steps.prepare-diff.outputs.diff-mode != 'unchanged' && steps.review-budget-claim.outputs.allow-invocation == 'true' }}
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # ratchet:anthropics/claude-code-action@v1.0.298
+        uses: anthropics/claude-code-action@42fe31ceb91c00e91831f65c280aa1daebd1b29f # ratchet:anthropics/claude-code-action@main
         env:
           REVIEW_DIFF_FILE: ${{ steps.prepare-diff.outputs.diff-mode == 'delta' && format('{0}/review-delta.diff', runner.temp) || format('{0}/review-full.diff', runner.temp) }}
         with:

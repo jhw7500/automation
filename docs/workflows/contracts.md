@@ -942,7 +942,10 @@ before invoking Claude. The managed-review budget claim and its final entry
 record the requested effort as `final-review/<level>`, or `final-review/default`
 when the workflow leaves the choice to Claude Code.
 
-Both routes use Claude Code Action v1.0.298, which installs Claude Code 2.1.345.
+From v1.94 through v1.97, both routes use Claude Code Action v1.0.298, which installs
+Claude Code 2.1.345. From v1.98, both routes use an untagged commit on the Action's
+`main` branch, which installs Claude Code 2.1.355. Opus 5.6 requires Claude Code 2.1.354
+or later, so select `claude-opus-5-6` only after pinning the callers to v1.98 or later.
 The caller's Claude account must have access to the selected model. Fable use
 in an unattended runner can consume usage credits depending on the plan.
 [Claude Code model configuration](https://code.claude.com/docs/en/model-config#fable-and-usage-credits)
@@ -1154,6 +1157,8 @@ Gemini and pre-v1.91 Claude reviews enforce this as a prompt contract over their
 The release gate for v1.45.3 and later requires both Claude steps to use the exact
 Action commit approved for that release. The v1.93 pin is `6bcfb8263aca9b0eab0aba20d96dddd74de2875f`
 (v1.0.204). The v1.94 pin is `bbf0250c9672175517039bce8e01e0ec1dfc7b23` (v1.0.298).
+The v1.98 pin is `42fe31ceb91c00e91831f65c280aa1daebd1b29f`, a `main` commit that was newer than
+the latest tagged Action release when v1.98 was prepared.
 OpenCode additionally enforces it in the clean canonicalizer. A candidate must contain exactly one
 `### New findings` section whose body is exactly `None` or one or more `####` finding blocks. Each
 `New findings`, `Still open`, and `Retracted` block needs exactly one canonical one-line JSON anchor,

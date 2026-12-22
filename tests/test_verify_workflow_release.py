@@ -35,6 +35,7 @@ from release_fixture_helpers import (
     V194_RELEASE_COMMIT,
     V195_RELEASE_COMMIT,
     V196_RELEASE_COMMIT,
+    V197_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -54,6 +55,7 @@ from release_fixture_helpers import (
     restore_pre_v195_failed_review_retry,
     restore_pre_v196_opencode_carryover_validation,
     restore_pre_v197_claude_caller_404,
+    restore_pre_v198_claude_action,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -1194,8 +1196,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v197_release_repo(tmp_path):
-    repo = tmp_path / "v197-release"
+def v198_release_repo(tmp_path):
+    repo = tmp_path / "v198-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1211,6 +1213,13 @@ def v197_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.98 Claude action for Opus 5.6")
+
+
+@pytest.fixture
+def v197_release_repo(v198_release_repo):
+    repo, _ = v198_release_repo
+    restore_pre_v198_claude_action(repo)
     return repo, commit(repo, "v1.97 Claude caller lookup diagnostic")
 
 
@@ -1398,6 +1407,38 @@ def test_v197_claude_caller_404_release_boundary(v197_release_repo):
         verify(repo, "v1.96", current)
     with pytest.raises(ReleaseVerificationError):
         verify(ROOT, "v1.97", V196_RELEASE_COMMIT)
+
+
+def test_v198_claude_action_release_boundary(v198_release_repo):
+    supports = release_inventory.release_supports_claude_opus_56
+    assert not supports("v1.97") and not supports("v1.97.99")
+    assert supports("v1.98") and supports("v1.98.1")
+    repo, current = v198_release_repo
+    verify = release_verifier.verify_commit_content
+    assert verify(repo, "v1.98", current) == current
+    assert verify(ROOT, "v1.97", V197_RELEASE_COMMIT) == V197_RELEASE_COMMIT
+    with pytest.raises(ReleaseVerificationError):
+        verify(repo, "v1.97", current)
+    with pytest.raises(ReleaseVerificationError):
+        verify(ROOT, "v1.98", V197_RELEASE_COMMIT)
+
+
+@pytest.mark.parametrize("filename", ("claude-code-review.yml", "claude.yml"))
+def test_v198_rejects_v197_claude_action_pin(filename):
+    documents = {
+        name: yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+        for name in ("claude-code-review.yml", "claude.yml")
+    }
+    release_verifier._verify_claude_code_action_pin("v1.98", documents)
+    source = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
+    documents[filename] = yaml.safe_load(source.replace(
+        release_verifier.CLAUDE_CODE_ACTION, release_verifier.V197_CLAUDE_CODE_ACTION
+    ))
+    with pytest.raises(
+        ReleaseVerificationError,
+        match="Claude Code action is not the approved immutable commit",
+    ):
+        release_verifier._verify_claude_code_action_pin("v1.98", documents)
 
 
 def test_v196_candidate_and_published_v195_bytes_are_mutually_exclusive(
