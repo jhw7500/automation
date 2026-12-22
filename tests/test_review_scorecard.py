@@ -42,10 +42,11 @@ def suite(*checks, more=False) -> dict:
     return {"checkRuns": {"pageInfo": {"hasNextPage": more}, "nodes": list(checks)}}
 
 
-def sticky(run_id, prose, *, status="success", quality=2, accepted=None, marker=CLAUDE) -> str:
+def sticky(run_id, prose, *, status="success", quality=2, accepted=None, marker=CLAUDE, attempt=1) -> str:
     state = {
         "schema": 3,
         "run_id": run_id,
+        "run_attempt": attempt,
         "attempt_status": status,
         "quality_schema": quality,
         "accepted_count": accepted,
@@ -68,10 +69,10 @@ def comment(body, *, author="github-actions", kind="Bot", edits=()) -> dict:
 def pull(*comments, inline=(), more=False) -> dict:
     page = {"pageInfo": {"hasNextPage": more}}
     nodes = [
-        {"path": path, "originalLine": line, "originalCommit": {"oid": oid}}
-        for path, line, oid in inline
+        {"path": path, "originalCommit": {"oid": oid}}
+        for path, oid in inline
     ]
-    reviews = [{"author": {"login": "chatgpt-codex-connector"}, "comments": {"nodes": nodes}}]
+    reviews = [{"author": {"login": "chatgpt-codex-connector"}, "comments": {"pageInfo": {"hasNextPage": False}, "nodes": nodes}}]
     return {
         "comments": {**page, "nodes": list(comments)},
         "reviews": {"pageInfo": {"hasNextPage": False}, "nodes": reviews if inline else []},
@@ -184,6 +185,12 @@ def test_an_overwritten_review_is_found_in_the_edit_history() -> None:
     assert card.find_body(data, "claude", 13) is None
 
 
+def test_a_rerun_is_judged_by_its_newest_attempt() -> None:
+    first, second = sticky(11, "`a.py:1` leaks"), sticky(11, "No issues found.", attempt=2)
+    for data in (pull(comment(first), comment(second)), pull(comment(second, edits=[first, second]))):
+        assert card.has_findings(card.find_body(data, "claude", 11)) is False
+
+
 def test_a_person_quoting_the_marker_is_not_a_review() -> None:
     pasted = comment(sticky(11, "No issues found."), author="someone", kind="User")
     quoted = comment("look:\n" + sticky(11, "No issues found."))
@@ -214,19 +221,19 @@ def test_findings_rule(body, expected) -> None:
 
 
 def test_codex_verdict_is_tied_to_the_commit() -> None:
-    assert card.codex_verdict(pull(inline=[("src/a.py", 3, HEAD)]), HEAD) == ("findings", ["src/a.py"])
-    assert card.codex_verdict(pull(inline=[("src/a.py", 3, OTHER)]), HEAD) == (None, [])
+    assert card.codex_verdict(pull(inline=[("src/a.py", HEAD)]), HEAD) == ("findings", ["src/a.py"])
+    assert card.codex_verdict(pull(inline=[("src/a.py", OTHER)]), HEAD) == (None, [])
     assert card.codex_verdict(pull(receipt()), HEAD) == ("clean", [])
     assert card.codex_verdict(pull(receipt(OTHER)), HEAD) == (None, [])
-    assert card.codex_verdict(pull(receipt(), inline=[("a.py", 1, HEAD)]), HEAD)[0] == "findings"
+    assert card.codex_verdict(pull(receipt(), inline=[("a.py", HEAD)]), HEAD)[0] == "findings"
     assert card.codex_verdict(None, HEAD) == (None, [])
 
 
 def test_deleted_users_and_missing_values_do_not_stop_the_reading() -> None:
-    data = pull(comment(sticky(12, "No issues found."), edits=[None, sticky(11, "`a.py:1` leaks")]), inline=[("a.py", 1, HEAD)])
+    data = pull(comment(sticky(12, "No issues found."), edits=[None, sticky(11, "`a.py:1` leaks")]), inline=[("a.py", HEAD)])
     data["comments"]["nodes"].insert(0, {**receipt(), "author": None})
     data["reviews"]["nodes"].insert(0, {"author": None, "comments": {"nodes": []}})
-    data["reviews"]["nodes"][1]["comments"]["nodes"].insert(0, {"path": "gone.py", "originalLine": None, "originalCommit": None})
+    data["reviews"]["nodes"][1]["comments"]["nodes"].insert(0, {"path": "gone.py", "originalCommit": None})
     assert card.has_findings(card.find_body(data, "claude", 11)) is True
     assert card.codex_verdict(data, HEAD) == ("findings", ["a.py"])
     data["reviews"]["nodes"] = []
@@ -322,7 +329,7 @@ def github() -> FakeGitHub:
                     run(8, notice(pr=7), source="stranger/alpha"),
                     run(9, notice("failed", "publication_failed", reviewer="gemini"), file="gemini-auto-review.yml"),
                 ],
-                "pulls": {7: pull(comment(clean, edits=[clean, found]), receipt(OTHER), inline=[("src/a.py", 3, HEAD)])},
+                "pulls": {7: pull(comment(clean, edits=[clean, found]), receipt(OTHER), inline=[("src/a.py", HEAD)])},
                 "logs": {10: COST.format("1.5"), 20: COST.format("0.5")},
             }
         }
@@ -393,6 +400,16 @@ def test_a_truncated_pull_request_is_reported(github, part) -> None:
     assert any("alpha#7" in problem and "100" in problem for problem in collect(github).problems)
 
 
+def test_truncated_codex_comments_are_reported(github) -> None:
+    review = github.repos["alpha"]["pulls"][7]["reviews"]["nodes"][0]
+    review["comments"]["pageInfo"]["hasNextPage"] = True
+    result = collect(github)
+    assert any("alpha#7" in problem and "Codex" in problem and "50" in problem for problem in result.problems)
+    for author in ({"login": "someone"}, None):
+        review["author"] = author
+        assert collect(github).problems == []
+
+
 def test_a_listing_shorter_than_its_total_is_reported(github) -> None:
     github.repos["alpha"]["total"] = 1200
     assert any("1200" in problem for problem in collect(github).problems)
@@ -430,6 +447,12 @@ def test_repository_rows_show_what_could_not_be_read(github) -> None:
     assert row.endswith("[확인 불가: 결과 1, 지적 2, 비용 1]")
 
 
+def test_a_cost_without_its_model_is_named_in_the_repository_row(github) -> None:
+    github.repos["alpha"]["logs"][20] = '"total_cost_usd": 0.5,'
+    row = next(line for line in card.render(collect(github)).splitlines() if line.startswith("  alpha") and "claude" in line)
+    assert row.endswith("[확인 불가: 결과 1, 모델 1]")
+
+
 def test_opencode_findings_are_not_judged_rather_than_zero() -> None:
     done = card.Round("alpha", "opencode", 1, "2026-12-20T00:00:00Z", "performed", "success", HEAD, 7, 5)
     result = card.Result("2026-12-08", "2026-12-22", ["alpha"], ["opencode"], [done])
@@ -447,6 +470,7 @@ def test_opencode_findings_are_not_judged_rather_than_zero() -> None:
         ({"outcome": "unknown"}, True),
         ({"findings": None}, True),
         ({"cost_usd": None}, True),
+        ({"model": None}, True),
         ({"outcome": "failed", "findings": None, "cost_usd": None}, False),
         ({"reviewer": "gemini", "cost_usd": None}, False),
     ],
@@ -526,6 +550,13 @@ def test_listing_reads_every_page_and_retries_only_what_can_recover(monkeypatch)
     monkeypatch.setattr(card, "_gh", moving)
     found, total = card.GitHub("owner").runs("alpha", "x.yml", "2026-12-08", "2026-12-22")
     assert (len(found), len({r["id"] for r in found}), total) == (150, 150, 151)
+
+    files = {"total_count": 1, "workflows": [{"path": ".github/workflows/x.yml"}]}
+    monkeypatch.setattr(card, "_gh", lambda arguments: (0, json.dumps(files), ""))
+    assert card.GitHub("owner").workflow_files("alpha") == {"x.yml"}
+    files["total_count"] = 101
+    with pytest.raises(card.ReadError, match="101"):
+        card.GitHub("owner").workflow_files("alpha")
 
     answers = [(1, "", "gh: Bad gateway (HTTP 502)"), (0, "text", "")]
     monkeypatch.setattr(card, "_gh", lambda arguments: answers.pop(0))

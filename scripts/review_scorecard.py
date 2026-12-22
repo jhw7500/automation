@@ -141,8 +141,11 @@ def unread(item: Round) -> list[str]:
     names = []
     if item.findings is None and REVIEWERS[item.reviewer].marker:
         names.append("지적")
-    if item.cost_usd is None and item.reviewer == "claude":
-        names.append("비용")
+    if item.reviewer == "claude":
+        if item.cost_usd is None:
+            names.append("비용")
+        elif item.model is None:
+            names.append("모델")
     return names
 
 
@@ -190,10 +193,11 @@ def _state(body: str, marker: str) -> dict | None:
 
 
 def find_body(pull: dict | None, reviewer: str, run_id: int) -> str | None:
-    """Return the sticky text one run published; later rounds overwrite it, so read the edits too."""
+    """Return the sticky text a run's newest attempt published; later rounds overwrite it, so read the edits too."""
     marker = REVIEWERS[reviewer].marker
     if pull is None or marker is None:
         return None
+    found = []
     for comment in pull["comments"]["nodes"]:
         if (comment["author"] or {}).get("__typename") != "Bot":
             continue
@@ -201,8 +205,8 @@ def find_body(pull: dict | None, reviewer: str, run_id: int) -> str | None:
         for body in (comment["body"], *edits):
             state = _state(body, marker)
             if state and state.get("run_id") == run_id and state.get("attempt_status") == "success":
-                return body
-    return None
+                found.append((state.get("run_attempt") or 0, body))
+    return max(found, key=lambda item: item[0])[1] if found else None
 
 
 def has_findings(body: str | None) -> bool | None:
@@ -288,7 +292,7 @@ class GitHub:
         comments(first: 100) { pageInfo { hasNextPage } nodes { author { __typename login } body
           userContentEdits(first: 100) { nodes { diff } } } }
         reviews(first: 100) { pageInfo { hasNextPage } nodes { author { login }
-          comments(first: 50) { nodes { path originalLine originalCommit { oid } } } } } } } }"""
+          comments(first: 50) { pageInfo { hasNextPage } nodes { path originalCommit { oid } } } } } } } }"""
 
     def __init__(self, owner: str) -> None:
         self.owner = owner
@@ -316,6 +320,8 @@ class GitHub:
 
     def workflow_files(self, repo: str) -> set[str]:
         answer = self._json(f"repos/{self.owner}/{repo}/actions/workflows?per_page=100")
+        if answer["total_count"] > len(answer["workflows"]):
+            raise ReadError(f"{answer['total_count']}개 중 {len(answer['workflows'])}개만 읽음")
         return {Path(item["path"]).name for item in answer["workflows"]}
 
     def runs(self, repo: str, file: str, since: str, until: str) -> tuple[list[dict], int]:
@@ -425,8 +431,16 @@ def collect(
             zip(numbers, pool.map(lambda n: attempt(f"{n[0]}#{n[1]} 리뷰 본문", github.pull, *n), numbers))
         )
         for (repo, number), pull in pulls.items():
-            if pull and any(pull[part]["pageInfo"]["hasNextPage"] for part in ("comments", "reviews")):
+            if pull is None:
+                continue
+            if any(pull[part]["pageInfo"]["hasNextPage"] for part in ("comments", "reviews")):
                 result.problems.append(f"{repo}#{number} 리뷰 본문: 댓글이나 리뷰를 앞의 100개만 읽음")
+            if any(
+                review["comments"]["pageInfo"]["hasNextPage"]
+                for review in pull["reviews"]["nodes"]
+                if (review["author"] or {}).get("login") in CODEX
+            ):
+                result.problems.append(f"{repo}#{number} Codex 지적: 리뷰 하나에서 앞의 50개만 읽음")
         billed = [r for r in performed if r.reviewer == "claude"]
         logs = pool.map(lambda r: attempt(f"{r.repo} 실행 {r.run_id} 비용", github.log, r.repo, r.job_id), billed)
         for item, log in zip(billed, logs):
@@ -514,7 +528,7 @@ def render(result: Result) -> str:
             findings = f"{sum(bool(r.findings) for r in judged):>3}/{len(judged)}"
             costs = [r.cost_usd for r in own if r.cost_usd is not None]
             missing = Counter(name for r in own for name in unread(r))
-            unknown = ", ".join(f"{name} {missing[name]}" for name in ("결과", "지적", "비용") if missing[name])
+            unknown = ", ".join(f"{name} {missing[name]}" for name in ("결과", "지적", "비용", "모델") if missing[name])
             lines.append(
                 f"  {repo:<18}{reviewer:<9} 실행 {len(own) - outcomes['skipped']:>3}"
                 f"  완료 {outcomes['performed']:>3}  실패 {outcomes['failed']:>3}  건너뜀 {outcomes['skipped']:>3}"
