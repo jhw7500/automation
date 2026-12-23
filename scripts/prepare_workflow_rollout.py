@@ -199,16 +199,73 @@ def render_caller(
     return text.encode("utf-8")
 
 
+def _only_child(
+    node: yaml.nodes.Node | None, name: str
+) -> yaml.nodes.Node | None:
+    """Return the value of the only ``name`` key, or None when it is unclear."""
+
+    if not isinstance(node, yaml.nodes.MappingNode):
+        return None
+    values = [
+        value
+        for key, value in node.value
+        if isinstance(key, yaml.nodes.ScalarNode) and key.value == name
+    ]
+    return values[0] if len(values) == 1 else None
+
+
+def _switched_off(config: bytes, names: frozenset[str]) -> frozenset[str]:
+    """Return the workflows that this consumer config clearly switches off.
+
+    The accepted spellings are the ones the check-workflow-enabled action reads as off.
+    Anything else keeps the workflow live, so its key stays required.
+    """
+
+    try:
+        document = yaml.compose(config.decode("utf-8"), Loader=yaml.BaseLoader)
+    except (UnicodeDecodeError, yaml.YAMLError):
+        return frozenset()
+    workflows = _only_child(document, "workflows")
+    off: set[str] = set()
+    for name in names:
+        enabled = _only_child(_only_child(workflows, name), "enabled")
+        if isinstance(enabled, yaml.nodes.ScalarNode) and enabled.value in {
+            "false",
+            "False",
+            "FALSE",
+        }:
+            off.add(name)
+    return frozenset(off)
+
+
+def _switch_name(entry: CatalogEntry) -> str:
+    """The central workflow owns the switch: issue triage follows gemini-triage."""
+
+    return PurePosixPath(entry.central_workflow or "").stem
+
+
 def _required_names(
-    selected: tuple[CatalogEntry, ...], profile: RepoProfile
+    selected: tuple[CatalogEntry, ...],
+    profile: RepoProfile,
+    config: bytes | None = None,
 ) -> tuple[frozenset[str], frozenset[str]]:
-    required_secrets = {"CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY"}
-    if any(entry.auth_family == "opencode" for entry in selected):
-        required_secrets.add("ZHIPU_API_KEY")
-    required_variables: set[str] = set()
-    if profile.repo_write_auth == "github_app":
-        required_secrets.add("APP_PRIVATE_KEY")
-        required_variables.add("APP_ID")
+    """Return the names that callers forward, without callers ``config`` switches off."""
+
+    off = (
+        frozenset()
+        if config is None
+        else _switched_off(config, frozenset(map(_switch_name, selected)))
+    )
+    required_secrets = {
+        secret
+        for entry in selected
+        if _switch_name(entry) not in off
+        for job in entry.caller_jobs
+        for secret in job.secrets
+    }
+    if profile.repo_write_auth != "github_app":
+        required_secrets.discard("APP_PRIVATE_KEY")
+    required_variables = {"APP_ID"} if "APP_PRIVATE_KEY" in required_secrets else set()
     return frozenset(required_secrets), frozenset(required_variables)
 
 
@@ -760,6 +817,13 @@ def render_repository(
             return block(
                 "workflow config is missing; explicit bootstrap is required"
             )
+        try:
+            config, _ = _read_before(repo, config_path)
+        except RolloutError as exc:
+            return block(str(exc))
+        required_secrets, required_variables = _required_names(
+            selected, profile, config
+        )
         missing = _prerequisite_reason(
             required_secrets,
             required_variables,

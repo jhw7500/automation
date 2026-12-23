@@ -346,7 +346,8 @@ ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
 
 Bulk or wildcard secret forwarding is forbidden. A caller maps only the names declared by
 its catalog entry. Workflow rollout checks whether prerequisite names exist but never
-reads, refreshes, or writes their values.
+reads, refreshes, or writes their values. It skips a name when every selected caller that
+forwards it is switched off with `enabled: false` in the consumer's `workflow-config.yml`.
 
 ## Explicit Gemini repository-write modes
 
