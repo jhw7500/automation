@@ -720,6 +720,14 @@ never read a provider value, consume a local provider file, or call a secret/var
 mutation API. Missing names block the affected repository until an independently reviewed
 credential process (or the label step above) resolves them.
 
+A secret or variable name is required only while a selected caller that forwards it can run.
+When the consumer's `.github/workflow-config.yml` sets `enabled: false` for every such
+workflow, plan and audit do not ask for the name. The switch is the central workflow's own
+name, so `gemini-issue-triage.yml` follows `gemini-triage`. A missing, duplicated, or
+unreadable switch counts as on. Register the name before switching a workflow back on:
+otherwise its run fails authentication and the next plan or audit reports the repository
+`blocked`.
+
 Claude token rotation remains owned by `personal-ops/claude-token-sync`, including its
 inventory, locking, health checks, and deployment lifecycle. Other provider-key changes
 must use their separately reviewed owner process. There is intentionally no command that

@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import os
 from pathlib import Path, PurePosixPath
+import re
 import sys
 
 import pytest
@@ -536,6 +537,128 @@ def test_missing_prerequisite_names_block_normal_repositories(tmp_path: Path) ->
     assert plan.required_variables == frozenset({"APP_ID"})
     assert "APP_PRIVATE_KEY" in plan.reason
     assert "APP_ID" in plan.reason
+
+
+# Switch name in workflow-config.yml -> provider key its callers forward. The issue-triage
+# caller has no switch of its own: it calls the central gemini-triage workflow.
+SWITCH_KEYS = {
+    "claude": "CLAUDE_CODE_OAUTH_TOKEN",
+    "claude-code-review": "CLAUDE_CODE_OAUTH_TOKEN",
+    "gemini-auto-review": "GEMINI_API_KEY",
+    "gemini-chat": "GEMINI_API_KEY",
+    "gemini-dispatch": "GEMINI_API_KEY",
+    "gemini-invoke": "GEMINI_API_KEY",
+    "gemini-scheduled-triage": "GEMINI_API_KEY",
+    "gemini-triage": "GEMINI_API_KEY",
+    "opencode": "ZHIPU_API_KEY",
+    "opencode-auto-review": "ZHIPU_API_KEY",
+}
+
+
+def switches(*, without: str | None = None, **values: str) -> bytes:
+    """A consumer config with every key-using workflow off except the named changes."""
+
+    lines = ["automation_ref: v1.39", "workflows:"]
+    for name in SWITCH_KEYS:
+        if name != without:
+            lines += [f"  {name}:", f"    enabled: {values.get(name.replace('-', '_'), 'false')}"]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def render_with_names(
+    root: Path, config: bytes, secrets: set[str], *, auth: str = "github_token"
+) -> RenderPlan:
+    # imx-vpu selects every optional caller, so all ten switches apply to it.
+    profile = dataclasses.replace(PROFILES["imx-vpu"], repo_write_auth=auth)
+    return render_repository(
+        make_existing_repo(root, config=config),
+        CANONICAL,
+        CATALOG,
+        profile,
+        "v1.40",
+        COMMIT,
+        secrets,
+        set(),
+        label_names=ALL_LABELS,
+    )
+
+
+@pytest.mark.parametrize("auth", ("github_token", "github_app"))
+@pytest.mark.parametrize("value", ("false", "False", "FALSE", '"false"', "false  # off here"))
+def test_switched_off_workflows_do_not_need_their_keys(
+    tmp_path: Path, value: str, auth: str
+) -> None:
+    config = switches().replace(b"enabled: false", f"enabled: {value}".encode())
+    plan = render_with_names(tmp_path / "repo", config, set(), auth=auth)
+    assert plan.status == "drift"
+    assert plan.required_secrets == frozenset()
+    assert plan.required_variables == frozenset()
+
+
+@pytest.mark.parametrize("name", tuple(SWITCH_KEYS))
+def test_one_live_workflow_needs_only_its_own_key(tmp_path: Path, name: str) -> None:
+    key = SWITCH_KEYS[name]
+    config = switches(**{name.replace("-", "_"): "true"})
+    blocked = render_with_names(tmp_path / "blocked", config, ALL_SECRETS - {key})
+    assert blocked.status == "blocked"
+    assert blocked.reason == f"missing secrets: {key}"
+    assert blocked.changes == ()
+    ready = render_with_names(tmp_path / "ready", config, {key})
+    assert ready.status == "drift"
+    assert ready.required_secrets == frozenset({key})
+
+
+def test_live_gemini_workflow_still_needs_the_app_pair(tmp_path: Path) -> None:
+    plan = render_with_names(
+        tmp_path / "repo", switches(gemini_invoke="true"), {"GEMINI_API_KEY"}, auth="github_app"
+    )
+    assert plan.status == "blocked"
+    assert plan.reason == "missing secrets: APP_PRIVATE_KEY; missing variables: APP_ID"
+
+
+@pytest.mark.parametrize(
+    "tail",
+    (
+        b"",
+        b"  gemini-triage:\n",
+        b"  gemini-triage: false\n",
+        b"  gemini-triage: {}\n",
+        b"  gemini-triage:\n    enabled:\n",
+        b"  gemini-triage:\n    enabled: no\n",
+        b"  gemini-triage:\n    enabled: [false]\n",
+        b"  gemini-triage:\n    auto: false\n",
+        b"  gemini-triage:\n    options:\n      enabled: false\n",
+        b"  gemini-triage:\n    enabled: false\n    enabled: true\n",
+        b"  gemini-triage:\n    enabled: true\n    enabled: false\n",
+        b"  gemini-triage:\n    enabled: true\n  gemini-triage:\n    enabled: false\n",
+        b"  gemini-issue-triage:\n    enabled: false\n",
+        b"other:\n  gemini-triage:\n    enabled: false\n",
+        b"workflows:\n  gemini-triage:\n    enabled: false\n",
+    ),
+)
+def test_unclear_switch_keeps_the_key_required(tmp_path: Path, tail: bytes) -> None:
+    plan = render_with_names(tmp_path / "repo", switches(without="gemini-triage") + tail, set())
+    assert plan.status == "blocked"
+    assert "GEMINI_API_KEY" in plan.reason
+
+
+def test_every_key_using_caller_is_gated_by_the_switch_the_renderer_reads() -> None:
+    """The renderer trusts the central workflow's own switch name, so pin that name."""
+
+    names = set()
+    for entry in CATALOG.callers:
+        if not any(job.secrets for job in entry.caller_jobs):
+            continue
+        assert entry.central_workflow is not None
+        text = (ROOT / ".github/workflows" / entry.central_workflow).read_text(encoding="utf-8")
+        name = Path(entry.central_workflow).stem
+        assert set(re.findall(r"workflow-name:\s*(\S+)", text)) == {name}
+        # A deployed caller that could force a switched-off run would still need its key.
+        assert "force_run" not in (CANONICAL / entry.path.relative_to(".github")).read_text(
+            encoding="utf-8"
+        )
+        names.add(name)
+    assert names == set(SWITCH_KEYS)
 
 
 @pytest.mark.parametrize("name", ["wpa-supplicant"])
