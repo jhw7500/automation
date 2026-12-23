@@ -34,13 +34,23 @@ _FLEET_GENERATIONS = (
         }),
         bootstrap=frozenset({"wpa-supplicant", "cts-email-mcp-server"}),
     ),
-    # v1.44+ (2026-08-19: wlan-driver 레거시 제외, cts-* 3종 미사용 제외, imx-vpu 추가)
+    # v1.44 ~ v1.98 (2026-08-19: wlan-driver 레거시 제외, cts-* 3종 미사용 제외, imx-vpu 추가)
     _FleetGeneration(
         repos=frozenset({
             "gstApp", "max9296", "imx-vpu", "wlan-driver-v2", "wlan-bridge",
             "wlan-package", "pim-package-jhw", "wlan-opc", "pcap-analyzer",
             "wpa-supplicant", "sc16is7xx", "pim-check", "redmine", "jhw-notion",
             "personal-ops", "claude-config",
+        }),
+        bootstrap=frozenset({"wpa-supplicant"}),
+    ),
+    # v1.99+ (2026-12-23: wlan-mfg-station 추가)
+    _FleetGeneration(
+        repos=frozenset({
+            "gstApp", "max9296", "imx-vpu", "wlan-driver-v2", "wlan-bridge",
+            "wlan-package", "pim-package-jhw", "wlan-opc", "pcap-analyzer",
+            "wpa-supplicant", "sc16is7xx", "pim-check", "redmine", "jhw-notion",
+            "personal-ops", "claude-config", "wlan-mfg-station",
         }),
         bootstrap=frozenset({"wpa-supplicant"}),
     ),

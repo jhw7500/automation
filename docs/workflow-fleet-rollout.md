@@ -578,7 +578,7 @@ repository legitimately remains `drift`. The historical fleet completion conditi
 Use this section only with the first immutable automation release containing #76 after it
 is merged; no release tag is assigned here. That release carries schema v2. It treats the
 repository default as an implicit target and expands each profile's ordered
-`additional_branches`. The current 16-repository configuration therefore has 17 targets:
+`additional_branches`. The current 17-repository configuration therefore has 18 targets:
 `wlan-driver-v2` expands to its discovered default plus `ported`; every other profile has
 only its default target.
 
@@ -597,7 +597,7 @@ unique rollout heads; an additional target cannot equal that default. Any incons
 blocks that repository's targets and prevents publication for the selected batch. Audit
 keeps every configured target visible and blocked on the same inconsistency, rather than
 reporting duplicate targets as current. Bootstrap remains default-only. Completion for the
-current schema-v2 fleet is `current=17`, `drift=0`, and `blocked=0`.
+current schema-v2 fleet is `current=18`, `drift=0`, and `blocked=0`.
 
 ### Pin-only consumer updates
 

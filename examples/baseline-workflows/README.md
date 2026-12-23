@@ -10,7 +10,7 @@ reviewable plan/publish workflow described in
 The authoritative `scripts/workflow-catalog.json` describes **13 managed caller
 workflows** (nine required and four optional), their triggers, inputs, permissions, central
 targets, and exact secret mappings. `scripts/workflow-config.json` selects optional callers
-and the Gemini repository-write mode for each of the 16 repositories. The baseline README
+and the Gemini repository-write mode for each of the 17 repositories. The baseline README
 is explanatory and is not another policy source.
 
 The canonical tree also contains `.github/workflow-config.yml`. Its

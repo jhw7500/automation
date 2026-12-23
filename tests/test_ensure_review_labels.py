@@ -102,9 +102,9 @@ def test_every_configured_repository_is_checked_once_by_default(fake_github, cap
     assert ensure.main(["--automation", str(ROOT)]) == 0
 
     out = capsys.readouterr().out
-    assert len(fleet) == 16
-    assert out.count("CURRENT ") == 16
-    assert "SUMMARY repos=16 missing=0 drift=0 created=0 normalized=0" in out
+    assert len(fleet) == 17
+    assert out.count("CURRENT ") == 17
+    assert "SUMMARY repos=17 missing=0 drift=0 created=0 normalized=0" in out
 
 
 def test_unknown_repository_and_malformed_inventory_fail_closed(fake_github, monkeypatch, capsys) -> None:

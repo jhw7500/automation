@@ -284,10 +284,11 @@ def test_quoted_literal_merge_spelling_is_preserved(
     assert quoted_merge in plan.after(".github/workflow-config.yml")
 
 
-def test_all_16_profiles_render_deterministically(tmp_path: Path) -> None:
+def test_all_17_profiles_render_deterministically(tmp_path: Path) -> None:
     # 2026-08-19 구성 변경: wlan-driver(레거시)·cts-email/ta-mcp-server·cts-ta-webapp
     # 제외, imx-vpu 추가 — 19 → 16.
-    assert len(PROFILES) == 16
+    # 2026-12-23 구성 변경: wlan-mfg-station 추가 — 16 → 17.
+    assert len(PROFILES) == 17
     for name in PROFILES:
         first = render_profile(make_existing_repo(tmp_path / "first" / name), name)
         second = render_profile(make_existing_repo(tmp_path / "second" / name), name)
