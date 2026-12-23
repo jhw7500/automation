@@ -250,7 +250,7 @@ def test_fleet_cli_audits_all_profiles_with_refetch_and_no_remote_write(
         )
 
     assert rc == 0
-    assert len(cloned) == 17
+    assert len(cloned) == 18
     assert [(repo, branch) for repo, branch, _root in cloned] == [
         (repo, branch)
         for repo in sorted(bundle.config.profiles)
@@ -258,13 +258,13 @@ def test_fleet_cli_audits_all_profiles_with_refetch_and_no_remote_write(
         if repo == "wlan-driver-v2" or branch is None
     ]
     assert fetched == [(repo, branch or "main") for repo, branch, _root in cloned]
-    assert len({root for _repo, _branch, root in cloned}) == 17
+    assert len({root for _repo, _branch, root in cloned}) == 18
     assert all(marked_clone_roots)
     assert all(command[:2] == ["switch", "--detach"] for command in commands)
     output = capsys.readouterr().out
     assert "DRIFT   wlan-driver-v2[main]: managed drift" in output
     assert "DRIFT   wlan-driver-v2[ported]: managed drift" in output
-    assert "total=17" in output and "drift=17" in output and "blocked=0" in output
+    assert "total=18" in output and "drift=18" in output and "blocked=0" in output
     flattened = " ".join(" ".join(command) for command in commands)
     for forbidden in (
         "push",

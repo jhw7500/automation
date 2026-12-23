@@ -32,6 +32,7 @@ EXPECTED = {
     "jhw-notion": (set(), "github_app", False),
     "personal-ops": (set(), "github_app", False),
     "claude-config": (set(), "github_token", False),
+    "wlan-mfg-station": ({"opencode.yml", "opencode-auto-review.yml"}, "github_token", False),
 }
 
 
@@ -88,6 +89,22 @@ def test_catalog_and_profiles_are_closed() -> None:
             "opened", "synchronize", "ready_for_review", "labeled",
         ]
         assert "review_mode" in entry.caller_jobs[-1].with_keys
+
+
+def test_release_configs_without_wlan_mfg_station_still_load(tmp_path: Path) -> None:
+    """The verifier reads the config of v1.44 through v1.98 with the current code."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for filename in ("workflow-catalog.json", "workflow-config.json"):
+        (scripts / filename).write_text((ROOT / "scripts" / filename).read_text())
+    config_path = scripts / "workflow-config.json"
+    config = json.loads(config_path.read_text())
+    del config["repos"]["wlan-mfg-station"]
+    config_path.write_text(json.dumps(config))
+
+    loaded = load_fleet_config(tmp_path, load_catalog(tmp_path))
+
+    assert set(loaded.profiles) == set(EXPECTED) - {"wlan-mfg-station"}
 
 
 def test_live_configures_ordered_additional_branch_targets() -> None:

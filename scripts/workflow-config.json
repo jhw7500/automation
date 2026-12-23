@@ -148,6 +148,16 @@
       "repo_write_auth": "github_token",
       "bootstrap_allowed": false,
       "additional_branches": []
+    },
+    "wlan-mfg-station": {
+      "profile": "common-ai-v1",
+      "optional_workflows": [
+        "opencode.yml",
+        "opencode-auto-review.yml"
+      ],
+      "repo_write_auth": "github_token",
+      "bootstrap_allowed": false,
+      "additional_branches": []
     }
   }
 }
