@@ -2,8 +2,9 @@
 
 The fleet tooling standardizes only catalogued common AI caller workflows. It renders a
 managed diff, validates it, atomically creates a deterministic repository branch, and opens
-a pull request. It never merges, reverts, forces, updates a default branch, or writes an
-Actions secret or variable.
+a pull request. The rollout command never merges, reverts, forces, updates a default branch,
+or writes an Actions secret or variable. Only `scripts.pin_only_rollout` merges, and only with
+`--pr` and `--confirm`; see [Pin-only consumer updates](#pin-only-consumer-updates).
 
 The release input is an immutable annotated automation tag. For `v1.40.1`, the local and
 remote tag objects must agree and resolve to one verified commit before any consumer is

@@ -58,7 +58,7 @@ python3 -m scripts.verify_workflow_release --ref <tag> --expected-commit <40-cha
 
 - fleet 도구 — 대상 저장소는 `scripts/workflow-config.json`에 선언된 것만 받는다.
   - `rollout_workflow_fleet.py --mode plan` — 읽기 전용. 렌더링·검증 후 manifest를 쓴다.
-  - `rollout_workflow_fleet.py --mode publish --repo <name> --confirm` — 소비자 PR을 만든다.
+  - `rollout_workflow_fleet.py --mode publish --repo <name> --change-reference <URL> --confirm` — 소비자 PR을 만든다.
   - `audit_workflow_fleet.py` — 읽기 전용. 저장소별 `current`·`drift`·`blocked`를 보고한다.
   - 공통으로 `--automation`, `--workspace`, `--ref`를 받고 rollout은 `--actionlint`를 받는다.
     publish는 소비자 저장소를 바꾸므로 사용자가 요청한 경우에만 실행한다. 절차 전체는
@@ -102,7 +102,9 @@ PATH=/usr/bin:/bin /usr/bin/gh pr create --base main --title "<title>" --body-fi
 ## 리뷰
 
 - 관리형 리뷰(Claude·Gemini·OpenCode)는 `.github/workflow-config.yml`의 `review.auto`가 `false`라
-  자동으로 돌지 않는다. 보통은 PR에 `review:request` 라벨을 붙여 요청한다. 다른 요청 경로(수동
+  자동으로 돌지 않는다. 보통은 PR에 `review:request` 라벨을 붙여 요청한다. 이 저장소에서는 Gemini와
+  OpenCode의 `enabled`가 `false`라 라벨을 붙여도 Claude만 돈다. 끈 이유와 다시 켤 조건은 그 파일의
+  주석에 있다. 다른 요청 경로(수동
   dispatch, 예산 override)와 라벨 조합 규칙은 `docs/workflows/contracts.md`
   「Review controls and external App operation」이 정본이다.
 - `@claude` 멘션은 `.github/workflows/_self-claude.yml`이 받아 대화형 Claude 리뷰를 돌린다.
@@ -114,7 +116,8 @@ PATH=/usr/bin:/bin /usr/bin/gh pr create --base main --title "<title>" --body-fi
   schema 2를 유지해 이 필드들이 없다. 각 필드가 가질 수 있는 값과 의미는 여기 옮기지 않는다 —
   `docs/workflows/contracts.md`의 state 절이 정본이다. job success만으로 리뷰가 돌았다고
   판정하지 않는다.
-- OpenCode는 현재 구독이 없어 `quota_exhausted`로 실패한다. 이것을 리뷰 결과로 읽지 않는다.
+- 꺼 둔 리뷰어는 `outcome=skipped reason=workflow_disabled`로 끝난다. 실패도 리뷰 결과도 아니므로 기다리지
+  않는다.
 
 ## 릴리스와 롤아웃
 
