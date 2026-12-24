@@ -272,7 +272,8 @@ recovery and its receipt consumers validate the schema-2 ledger as well.
 ## Claude schema-3 failure and fallback variants
 
 The canonical comment keeps `## Claude Code Review (latest)` and
-`<!-- automation:claude-code-review:v3 -->`. Its state is schema 3, quality schema 1.
+`<!-- automation:claude-code-review:v3 -->`. Its state is schema 3. Free-form reviews
+(`v1.91+`) use quality schema 2, and reused structured reviews keep quality schema 1.
 The existing state keys are `schema`, `reviewer`, `pr`, `run_id`, `run_attempt`,
 `attempt_head`, `successful_head`, `attempt_status`, `diff_mode`,
 `review_execution`, `full_diff_sha256`, `quality_schema`, `accepted_count`,
@@ -919,11 +920,13 @@ After the test, restore the previous value, or run
 `gh variable delete CLAUDE_REVIEW_MODEL --repo OWNER/REPO` if it was previously unset.
 
 OpenCode expects a full model identifier from the Z.AI Coding Plan provider. For
-a same-commit managed-review comparison, set the review variable, run the
-provider's existing authorized same-head override against that PR, and check the
-finalized model route and call count. Ordinary same-head requests can reuse the
-previous review. Restore the variable when the comparison is complete. Model
-selection does not enable a disabled workflow or expand its invocation budget.
+a same-commit managed-review comparison with Claude or Gemini, set the review
+variable, run the provider's existing authorized same-head override against that
+PR, and check the finalized model route and call count. OpenCode has no same-head
+override, so compare its models on a new head with a meaningful change. Ordinary
+same-head requests can reuse the previous review. Restore the variable when the
+comparison is complete. Model selection does not enable a disabled workflow or
+expand its invocation budget.
 
 #### Choosing Claude effort (v1.94+)
 
@@ -1989,7 +1992,7 @@ github.com.
 
 ## Review invocation budget and handoff
 
-Claude, Gemini, and OpenCode each own one schema-1 budget ledger comment. Its
+Claude, Gemini, and OpenCode each own one schema-2 budget ledger comment. Its
 reviewer-specific marker must begin at byte zero and must be followed immediately by
 one compact `<!-- automation-budget-state:{...} -->` JSON marker:
 
@@ -2025,11 +2028,11 @@ automatic rounds do not resume: another round requires another explicit approval
 OpenCode remains automatic-only because its canonicalizer cannot publish a dispatch override.
 Estimated input is `ceil(sum(input_file_bytes) / 4) + 20_000`. From v1.77 the estimate
 is recorded per round and in aggregate without imposing either the historical 200,000-token
-per-round limit or the 400,000-token accumulated limit. Every round has a 600-second
-provider wall-time cap. Call units and caps are one Claude
-action session, three Gemini `generate_content` requests across primary, retries, and
-configured same-reviewer fallback, and two OpenCode `opencode run` sessions including
-format repair.
+per-round limit or the 400,000-token accumulated limit. Each round has a provider
+wall-time cap of 1,080 seconds for Claude and 600 seconds for Gemini and OpenCode. Call
+units and caps are one Claude action session, three Gemini `generate_content` requests
+across primary, retries, and configured same-reviewer fallback, and two OpenCode
+`opencode run` sessions including format repair.
 
 From v1.75, Claude compares the caller identified by `github.workflow_ref` and
 `github.workflow_sha` with the same file at a freshly resolved default-branch commit,
