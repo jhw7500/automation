@@ -106,6 +106,72 @@ def test_changed_head_during_ci_never_merges(monkeypatch):
         pin.wait_and_merge(TARGET, 12, 300)
 
 
+LOST = pin.fleet_git.FleetGitError("command failed (gh, rc=1)")
+MERGED = dict(state="MERGED", headRefOid=HEAD, mergeCommit={"oid": BASE})
+PARENTS = pin.json.dumps({"parents": [{"sha": BASE}, {"sha": HEAD}]})
+
+
+def answers(monkeypatch, views, runs):
+    """Replay GitHub answers in order; an exception stands for a lost answer."""
+    calls = []
+
+    def replay(name, items):
+        items = iter(items)
+
+        def answer(*args):
+            calls.append(name if name == "view" else args[0][1])
+            item = next(items)
+            if isinstance(item, Exception):
+                raise item
+            return item
+        return answer
+
+    monkeypatch.setattr(pin, "view", replay("view", views))
+    monkeypatch.setattr(pin.fleet_git, "run", replay("run", runs))
+    monkeypatch.setattr(pin.time, "sleep", lambda seconds: calls.append("sleep"))
+    return calls
+
+
+def test_a_lost_answer_while_waiting_is_read_again(monkeypatch, capsys):
+    calls = answers(monkeypatch, [PR, LOST, PR, PR, MERGED], ["", PARENTS])
+    pin.wait_and_merge(TARGET, 12, 300)
+    # The lost answer also restarts the two equal results that a merge needs.
+    assert calls == ["view", "sleep"] * 3 + ["view", "pr", "view", "api"]
+    assert "MERGED" in capsys.readouterr().out
+
+
+def test_an_unreadable_pull_request_stops_without_merging(monkeypatch):
+    calls = answers(monkeypatch, [LOST] * 10, [])
+    with pytest.raises(pin.fleet_git.FleetGitError):
+        pin.wait_and_merge(TARGET, 12, 300)
+    assert calls == ["view", "sleep", "view", "sleep", "view"]
+
+
+@pytest.mark.parametrize("views,runs", [
+    ([PR, PR, LOST, MERGED], ["", PARENTS]),
+    ([PR, PR, MERGED], ["", LOST, PARENTS]),
+])
+def test_a_lost_answer_after_the_merge_is_read_again(monkeypatch, capsys, views, runs):
+    calls = answers(monkeypatch, views, runs)
+    pin.wait_and_merge(TARGET, 12, 300)
+    assert calls.count("pr") == 1
+    assert "MERGED" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("views,runs,message", [
+    ([PR, PR] + [LOST] * 10, [""], "merge command succeeded"),
+    ([PR, PR, MERGED], ["", *[LOST] * 10], "merge command succeeded"),
+    ([PR, PR], [LOST], "merge command failed"),
+    ([PR, PR, dict(MERGED, mergeCommit=None)], [""], "invalid merge commit"),
+])
+def test_an_unconfirmed_merge_says_so_and_is_not_repeated(monkeypatch, capsys, views, runs, message):
+    calls = answers(monkeypatch, views, runs)
+    with pytest.raises(pin.Blocked, match=message):
+        pin.wait_and_merge(TARGET, 12, 300)
+    assert calls.count("pr") == 1
+    assert "MERGED" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("flags", [["--confirm"], ["--pr", "2"], ["--pr", "0", "--confirm"]])
 def test_no_partial_authorization(flags):
     args = ["--repo", "example", "--base", "main", "--base-sha", BASE, "--head", HEAD,

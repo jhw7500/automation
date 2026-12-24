@@ -17,6 +17,8 @@ from scripts.workflow_release_bundle import ReleaseBundle, materialize_release_b
 from scripts.verify_workflow_release import ReleaseVerificationError
 
 INTERVAL = 30
+READ_ATTEMPTS = 3
+READ_ERRORS = (fleet_git.FleetGitError, json.JSONDecodeError)
 FIELDS = ("state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,baseRefOid,"
           "title,body,labels,reviewDecision,mergeStateStatus,statusCheckRollup,mergeCommit")
 
@@ -148,21 +150,47 @@ def view(target: Target, number: int) -> dict:
                                      "--json", FIELDS]))
 
 
+def read_after_merge(read):
+    """Retry a read once the merge command succeeded, and never report a lost answer as a failed merge."""
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            return read()
+        except READ_ERRORS as error:
+            if attempt == READ_ATTEMPTS:
+                raise Blocked("merge command succeeded but GitHub could not be read, "
+                              "inspect GitHub before retry") from error
+            time.sleep(INTERVAL)
+
+
 def wait_and_merge(target: Target, number: int, timeout: int) -> None:
     deadline = time.monotonic() + timeout
-    previous = None
+    previous, lost = None, 0
     while time.monotonic() < deadline:
-        current = ready_checks(view(target, number), target)
+        try:
+            pr = view(target, number)
+        except READ_ERRORS:
+            lost += 1
+            if lost == READ_ATTEMPTS:
+                raise
+            current = None
+        else:
+            lost = 0
+            current = ready_checks(pr, target)
         if current and current == previous and time.monotonic() < deadline:
-            fleet_git.run(["gh", "pr", "merge", str(number), "--repo", target.repo,
-                           "--merge", "--match-head-commit", target.head])
-            result = view(target, number)
+            try:
+                fleet_git.run(["gh", "pr", "merge", str(number), "--repo", target.repo,
+                               "--merge", "--match-head-commit", target.head])
+            except fleet_git.FleetGitError as error:
+                raise Blocked("merge command failed and may still have merged, "
+                              "inspect GitHub before retry") from error
+            result = read_after_merge(lambda: view(target, number))
             if result["state"] != "MERGED" or result["headRefOid"] != target.head:
                 raise Blocked("merge not confirmed, inspect GitHub before retry")
-            oid = result["mergeCommit"]["oid"]
+            oid = (result["mergeCommit"] or {}).get("oid", "")
             if not re.fullmatch("[a-f0-9]{40}", oid):
                 raise Blocked("invalid merge commit, inspect GitHub before retry")
-            commit = json.loads(fleet_git.run(["gh", "api", f"repos/{target.repo}/git/commits/{oid}"]))
+            commit = read_after_merge(lambda: json.loads(
+                fleet_git.run(["gh", "api", f"repos/{target.repo}/git/commits/{oid}"])))
             if [p["sha"] for p in commit["parents"]] != [target.base_sha, target.head]:
                 raise Blocked("merge already occurred with unexpected parents, audit immediately")
             print("MERGED", target.repo, number, oid)

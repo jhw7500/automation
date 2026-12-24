@@ -9,6 +9,7 @@ as unknown, never as zero, and any unknown value makes the exit code 1.
 - Findings: `accepted_count` for structured reviews; a free-form review has findings unless its text
   is exactly `No issues found.`. OpenCode's findings are not judged.
 - Cost: `total_cost_usd` in the job log of a completed Claude review, while GitHub keeps the log.
+- Weekly limit: a `provider_failure` whose job log has the provider's 429 and its weekly limit line.
 - Same file: the review cites `path:line` in a file Codex commented on. It is a candidate only.
 """
 
@@ -80,6 +81,8 @@ _PROSE = re.compile(r"^- Reviewed: [0-9a-f]{40}[ \t]*$", re.MULTILINE)
 _CITED = re.compile(r"([\w./+-]+):\d+")
 _MODEL = re.compile(r'"model":\s*"(claude-[^"]+)"')
 _COST = re.compile(r'"total_cost_usd":\s*(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)')
+_LIMIT_STATUS = re.compile(r'"api_error_status":\s*429\b')
+_WEEKLY_LIMIT = re.compile(r'"(?:text|result|plan_limit_line)":\s*"You\'ve hit your weekly limit · resets ')
 
 
 class ReadError(RuntimeError):
@@ -112,6 +115,7 @@ class Round:
     findings: bool | None = None
     model: str | None = None
     cost_usd: float | None = None
+    weekly_limit: bool | None = None  # only for a Claude `provider_failure`
     codex: str | None = None
     same_files: list[str] = field(default_factory=list)
 
@@ -132,10 +136,16 @@ class Result:
         return bool(self.problems) or any(unread(item) for item in self.rounds)
 
 
+def may_be_limited(item: Round) -> bool:
+    return (item.reviewer, item.outcome, item.reason) == ("claude", "failed", "provider_failure")
+
+
 def unread(item: Round) -> list[str]:
     """Name the values of one run that should exist but could not be read."""
     if item.outcome == "unknown":
         return ["결과"]
+    if may_be_limited(item):
+        return ["실패 원인"] if item.weekly_limit is None else []
     if item.outcome != "performed":
         return []
     names = []
@@ -263,6 +273,10 @@ def same_files(body: str | None, paths: Sequence[str]) -> list[str]:
 def parse_cost(log: str) -> tuple[str | None, float | None]:
     model, costs = _MODEL.search(log), _COST.findall(log)
     return (model[1] if model else None), (float(costs[-1]) if costs else None)
+
+
+def hit_weekly_limit(log: str) -> bool:
+    return bool(_LIMIT_STATUS.search(log) and _WEEKLY_LIMIT.search(log))
 
 
 # --- GitHub --------------------------------------------------------------
@@ -445,6 +459,12 @@ def collect(
         logs = pool.map(lambda r: attempt(f"{r.repo} 실행 {r.run_id} 비용", github.log, r.repo, r.job_id), billed)
         for item, log in zip(billed, logs):
             item.model, item.cost_usd = parse_cost(log or "")
+        failures = [r for r in result.rounds if may_be_limited(r)]
+        logs = pool.map(
+            lambda r: attempt(f"{r.repo} 실행 {r.run_id} 실패 원인", github.log, r.repo, r.job_id), failures
+        )
+        for item, log in zip(failures, logs):
+            item.weekly_limit = None if log is None else hit_weekly_limit(log)
 
     for item in performed:
         pull = pulls.get((item.repo, item.pr))
@@ -476,6 +496,12 @@ def _reviewer_lines(reviewer: str, rounds: list[Round]) -> list[str]:
         if outcomes[outcome]:
             reasons = Counter(r.reason for r in ran if r.outcome == outcome)
             lines.append(f"  {OUTCOMES[outcome]} 사유: {_counts(reasons)}")
+    limits = Counter(r.weekly_limit for r in ran if may_be_limited(r))
+    if limits[True] or limits[None]:
+        lines.append(
+            f"  provider_failure 중 Claude 주간 한도 {limits[True]}건"
+            + (f" · 확인 불가 {limits[None]}건" if limits[None] else "")
+        )
     performed = [r for r in ran if r.outcome == "performed"]
     if not performed:
         return lines
@@ -528,7 +554,7 @@ def render(result: Result) -> str:
             findings = f"{sum(bool(r.findings) for r in judged):>3}/{len(judged)}"
             costs = [r.cost_usd for r in own if r.cost_usd is not None]
             missing = Counter(name for r in own for name in unread(r))
-            unknown = ", ".join(f"{name} {missing[name]}" for name in ("결과", "지적", "비용", "모델") if missing[name])
+            unknown = ", ".join(f"{name} {missing[name]}" for name in ("결과", "실패 원인", "지적", "비용", "모델") if missing[name])
             lines.append(
                 f"  {repo:<18}{reviewer:<9} 실행 {len(own) - outcomes['skipped']:>3}"
                 f"  완료 {outcomes['performed']:>3}  실패 {outcomes['failed']:>3}  건너뜀 {outcomes['skipped']:>3}"
