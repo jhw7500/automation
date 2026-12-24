@@ -258,6 +258,28 @@ def test_cost_is_the_last_one_in_the_log_and_missing_is_unknown() -> None:
     assert card.parse_cost("no numbers here") == (None, None)
 
 
+# Lines from the log of wlan-package run 50004234259 (2026-12-17).
+WEEKLY = """2026-12-17T07:51:00Z         "text": "You've hit your weekly limit · resets 5am (UTC)"
+2026-12-17T07:51:00Z   "api_error_status": 429,
+2026-12-17T07:51:00Z     "plan_limit_line": "You've hit your weekly limit · resets 5am (UTC)"
+"""
+
+
+@pytest.mark.parametrize(
+    ("log", "expected"),
+    [
+        (WEEKLY, True),
+        (WEEKLY.replace("429", "529"), False),
+        (WEEKLY.replace("weekly limit", "session limit"), False),
+        ("the diff says: You've hit your weekly limit · resets 5am\n\"api_error_status\": 429,", False),
+        ("", False),
+    ],
+    ids=["weekly", "other-status", "other-limit", "quoted-in-text", "empty"],
+)
+def test_weekly_limit_needs_the_status_and_the_providers_own_line(log, expected) -> None:
+    assert card.hit_weekly_limit(log) is expected
+
+
 # --- collection and output ----------------------------------------------
 
 
@@ -330,7 +352,7 @@ def github() -> FakeGitHub:
                     run(9, notice("failed", "publication_failed", reviewer="gemini"), file="gemini-auto-review.yml"),
                 ],
                 "pulls": {7: pull(comment(clean, edits=[clean, found]), receipt(OTHER), inline=[("src/a.py", HEAD)])},
-                "logs": {10: COST.format("1.5"), 20: COST.format("0.5")},
+                "logs": {10: COST.format("1.5"), 20: COST.format("0.5"), 30: WEEKLY},
             }
         }
     )
@@ -435,6 +457,24 @@ def test_table_shows_rates_reasons_cost_and_overlap(github) -> None:
     assert "Codex 지적 없음 1건 중 claude만 지적 0건" in text
     assert "gemini: 실행 1건" in text
     assert "publication_failed 1" in text
+
+
+def test_a_failure_caused_by_the_weekly_limit_is_named(github) -> None:
+    result = collect(github)
+    assert [r.weekly_limit for r in result.rounds if r.outcome == "failed"] == [True, None]
+    assert "  provider_failure 중 Claude 주간 한도 1건\n" in card.render(result)
+    github.repos["alpha"]["logs"][30] = "some other error"
+    assert "주간 한도" not in card.render(collect(github))
+
+
+def test_an_unreadable_failure_log_is_unknown_not_another_cause(github) -> None:
+    github.unreadable = {"alpha:30"}
+    result = collect(github)
+    assert result.incomplete
+    assert any("alpha" in problem and "HTTP 410" in problem for problem in result.problems)
+    text = card.render(result)
+    assert "  provider_failure 중 Claude 주간 한도 0건 · 확인 불가 1건\n" in text
+    assert "[확인 불가: 결과 1, 실패 원인 1]" in text
 
 
 def test_repository_rows_show_what_could_not_be_read(github) -> None:

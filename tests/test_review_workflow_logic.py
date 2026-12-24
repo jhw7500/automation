@@ -25,6 +25,8 @@ run it against fixtures, so the review-round rules stay locked:
 
 from __future__ import annotations
 
+import copy
+import functools
 import hashlib
 import html.entities
 import importlib.util
@@ -337,8 +339,20 @@ def _state_line_without(head: str, field: str) -> str:
     return f"{prefix}{json.dumps(state, separators=(',', ':'))} -->"
 
 
-def _load(name: str) -> dict:
+@functools.lru_cache(maxsize=None)
+def _parsed(name: str) -> dict:
     return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+
+def _load(name: str) -> dict:
+    """Parse each workflow once; every caller gets its own copy because some tests edit it."""
+    return copy.deepcopy(_parsed(name))
+
+
+def test_loaded_workflows_are_not_shared() -> None:
+    first = _load("claude-code-review.yml")
+    first["jobs"].clear()
+    assert _load("claude-code-review.yml")["jobs"]
 
 
 def test_actionlint_has_exact_compatibility_exception_for_every_self_action():
