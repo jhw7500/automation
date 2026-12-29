@@ -8,6 +8,10 @@
 #   install -Dm644 review-runner@.service ~/.config/systemd/user/review-runner@.service
 #   systemctl --user daemon-reload && systemctl --user enable --now review-runner@REPO
 # Then set the repository variable REVIEW_RUNNER to review-runner-REPO.
+#
+# With `loginctl enable-linger`, run once, the service starts again after a restart of the server.
+# If gh keeps its login in the user's keyring, no runner registers until the keyring is unlocked:
+# run `jhw-control-host unlock` in a terminal.
 set -euo pipefail
 umask 077
 
@@ -24,6 +28,13 @@ LIMITS=(--cap-drop ALL --security-opt no-new-privileges)
 
 # A run that was killed leaves its runner waiting. Remove it even if this run stops below.
 docker rm -f "$NAME" "$NET" >/dev/null 2>&1 || true
+
+# Without a login GitHub answers as if a private repository did not exist.
+if ! gh auth token >/dev/null; then
+	echo "gh has no login it can read: not starting a runner. After a restart of the server," \
+		"unlock the keyring (jhw-control-host unlock) and this service starts by itself" >&2
+	exit 1
+fi
 
 # In a public repository anyone's pull request could run code on this server.
 if [ "$(gh api "repos/$REPO" --jq .private)" != true ]; then

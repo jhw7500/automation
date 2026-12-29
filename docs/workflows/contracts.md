@@ -161,6 +161,9 @@ While the runner is offline or busy, its jobs wait. GitHub ends a job that has w
 hours. The audit job never fails its run, so a run whose audit did not start also shows
 `success`. Check the job itself.
 
+After a restart of its server the runner stays offline while `gh` cannot read its login, as with
+a locked keyring. The service's log says so, and the head of `run-once.sh` has the remedy.
+
 ## OpenCode original-attempt finalization recovery (v1.76)
 
 The separate `opencode-recover-finalization.yml` reusable workflow repairs only an
