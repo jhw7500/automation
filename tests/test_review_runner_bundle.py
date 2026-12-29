@@ -20,6 +20,7 @@ HOOK = RUNNER / "require-private.sh"
 HOOK_IN_IMAGE = "/opt/review-runner/require-private.sh"
 KILL_RUNNER = "\tkill -KILL -1\n"
 REMOVE = "docker [rm] [-f] [review-runner-service] [review-net-service]"
+LOGIN_CHECK = "gh [auth] [token]"
 NETWORK_RULES = """\
 *filter
 :OUTPUT DROP
@@ -49,6 +50,7 @@ esac
 """
 GH = STAND_IN + """
 case "$*" in
+"auth token") [ "$LOGIN" = yes ] || { echo 'no oauth token found for github.com' >&2; exit 1; }; echo made-up-token ;;
 *generate-jitconfig*) printf '41\\nACTIONS_RUNNER_INPUT_JITCONFIG=one-job\\n' ;;
 *DELETE*) ;;
 *) [ "$PRIVATE" != error ] || exit 1; printf '%s\\n' "$PRIVATE" ;;
@@ -67,13 +69,13 @@ def run_once(tmp_path):
         (tools / name).symlink_to(shutil.which(name))
     calls = tmp_path / "calls"
 
-    def run(*arguments: str, private: str = "true", rules_rc: int = 0, hook_rc: int = 0):
+    def run(*arguments: str, private: str = "true", rules_rc: int = 0, hook_rc: int = 0, login: str = "yes"):
         calls.write_text("", encoding="utf-8")
         result = subprocess.run(
             ["/bin/bash", str(RUN_ONCE), *arguments],
             env={
                 "PATH": str(tools), "TMPDIR": str(tmp_path), "CALLS": str(calls),
-                "PRIVATE": private, "RULES_RC": str(rules_rc), "HOOK_RC": str(hook_rc),
+                "PRIVATE": private, "RULES_RC": str(rules_rc), "HOOK_RC": str(hook_rc), "LOGIN": login,
             },
             capture_output=True, text=True, check=False, timeout=30,
         )
@@ -95,7 +97,19 @@ def test_nothing_starts_unless_the_repository_is_known_to_be_private(run_once, p
     result, calls = run_once("example/service", private=private)
     assert result.returncode != 0
     # A runner that a killed run left waiting is removed all the same.
-    assert calls == [REMOVE, "gh [api] [repos/example/service] [--jq] [.private]"]
+    assert calls == [REMOVE, LOGIN_CHECK, "gh [api] [repos/example/service] [--jq] [.private]"]
+    assert result.stderr == "example/service is not known to be private: not starting a runner\n"
+
+
+@pytest.mark.parametrize("private", ("true", "error"))
+def test_a_login_that_cannot_be_read_is_named_as_the_reason(run_once, private):
+    """A locked keyring makes GitHub hide a private repository, so nothing may be asked of it first."""
+    result, calls = run_once("example/service", login="no", private=private)
+    assert result.returncode != 0
+    assert calls == [REMOVE, LOGIN_CHECK]
+    assert "no oauth token found" in result.stderr
+    assert "unlock" in result.stderr
+    assert "private" not in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -111,6 +125,7 @@ def test_a_private_repository_gets_one_isolated_job(run_once, tmp_path):
     """The two containers are compared whole: any added option could undo the isolation."""
     result, calls = run_once("example/service")
     assert result.returncode == 0, result.stderr
+    assert "made-up-token" not in result.stdout + result.stderr
 
     [registration] = registrations(calls)
     assert "[labels[]=review-runner-service]" in registration
