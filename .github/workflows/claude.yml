@@ -19,7 +19,13 @@ jobs:
     permissions:
       contents: read
     name: Check if enabled
-    runs-on: ubuntu-latest
+    # An event without a mention gets no runner. The jobs below need this one, so they skip too.
+    if: >-
+      contains(github.event.comment.body, '@claude') ||
+      contains(github.event.review.body, '@claude') ||
+      (github.event_name == 'issues' &&
+        (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
     steps:
@@ -38,7 +44,7 @@ jobs:
   classify-request:
     needs: check-enabled
     if: needs.check-enabled.outputs.enabled == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
@@ -91,7 +97,8 @@ jobs:
           contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) &&
           (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
       )
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
@@ -185,9 +192,10 @@ jobs:
     name: Workflow Skipped
     needs: check-enabled
     if: needs.check-enabled.outputs.enabled != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Notice
+        shell: bash
         run: |
           echo "::notice::Claude Code workflow is disabled in .github/workflow-config.yml"
           echo "## Workflow Skipped" >> "$GITHUB_STEP_SUMMARY"

@@ -104,21 +104,27 @@ The same rollout retires `.github/workflows/commitlint.yml` and
 `.github/commitlint.config.mjs`. The fleet renderer removes those paths where they
 exist; repositories that never carried them receive only the audit caller.
 
-## Review and audit runner (v1.99)
+## Review, audit and chat runner (v1.99, chat from v1.100)
 
 Private repositories share the account's GitHub-hosted minutes, and a job does not start
-without them. A private repository can send every job of `claude-code-review.yml` and
-`commit-evidence-audit.yml` to its own runner. Set one Actions repository variable to that
-runner's label, as a single label and not a list:
+without them. A private repository can send every job of `claude-code-review.yml`,
+`commit-evidence-audit.yml` and, from v1.100, `claude.yml` to its own runner. Set one Actions
+repository variable to that runner's label, as a single label and not a list:
 
 ```sh
 gh variable set REVIEW_RUNNER --repo OWNER/REPO --body LABEL
 ```
 
-The `runs-on` expression in those two workflows selects the runner. A repository without the
+The `runs-on` expression in those three workflows selects the runner. A repository without the
 variable and every public repository keep `ubuntu-latest`. Callers pinned before v1.99 ignore
-the variable, and no other workflow reads it. The Claude rollout fallback starts in
-`claude.yml` on `ubuntu-latest`, so it still needs GitHub-hosted minutes.
+the variable, and no other workflow reads it. In callers pinned to v1.99, `claude.yml` still
+starts on `ubuntu-latest`, so the chat and the Claude rollout fallback need GitHub-hosted
+minutes there.
+
+From v1.100, `claude.yml` skips an event without `@claude` in its comment, its review or, for an
+issue event, the issue's title or body. A skipped event uses no runner and its run shows
+`skipped`. This holds for every repository. The chat shares the runner with the review, so each
+waits while the other runs, and a chat ends after 60 minutes.
 
 The expression does not protect the runner. A pull request can name a runner label in its own
 workflow, so the runner must refuse a repository that is not private, before it registers and

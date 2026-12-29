@@ -37,6 +37,7 @@ V195_RELEASE_COMMIT = "d4d53be187b2e16c3fb29d022f7a895a8ec06a18"
 V196_RELEASE_COMMIT = "940c41752162dbee0e913e6f5e9c319e23b87f69"
 V197_RELEASE_COMMIT = "8c7c5a19b2ff8cdaf3b62328ead4c7c9a7629a61"
 V198_RELEASE_COMMIT = "37c06408abf87b7e913510f4b8a8140768d66b1c"
+V199_RELEASE_COMMIT = "e152f99883bcb3465184d7a1fb8cfe5d0bf2f6e6"
 PRE_V199_REVIEW_RUNNER_FILES = (
     ".github/workflows/claude-code-review.yml",
     ".github/workflows/commit-evidence-audit.yml",
@@ -139,6 +140,20 @@ def restore_pre_v196_opencode_carryover_validation(repo: Path) -> None:
         path.write_bytes(original)
 
 
+def restore_pre_v1100_chat_runner(repo: Path) -> None:
+    """Restore the authenticated v1.99 Claude chat router."""
+    from scripts.verify_workflow_release import V199_RELEASE_SHA256, VerifiedCommitTree
+
+    root = Path(__file__).resolve().parents[1]
+    relative = ".github/workflows/claude.yml"
+    path = repo / relative
+    if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        return
+    original = VerifiedCommitTree.open(root, V199_RELEASE_COMMIT).read_file(relative)
+    assert hashlib.sha256(original).hexdigest() == V199_RELEASE_SHA256[relative]
+    path.write_bytes(original)
+
+
 def restore_pre_v199_review_runner(repo: Path) -> None:
     """Restore authenticated v1.98 review and commit-audit runner labels."""
     from scripts.verify_workflow_release import (
@@ -148,6 +163,7 @@ def restore_pre_v199_review_runner(repo: Path) -> None:
     )
 
     root = Path(__file__).resolve().parents[1]
+    restore_pre_v1100_chat_runner(repo)
     published = {
         **V198_RELEASE_SHA256,
         V189_COMMIT_AUDIT_SUMMARY_PATH: V198_COMMIT_AUDIT_SHA256,
@@ -169,11 +185,13 @@ def restore_pre_v198_claude_action(repo: Path) -> None:
     from scripts.verify_workflow_release import (
         V197_RELEASE_SHA256,
         V198_RELEASE_SHA256,
+        V199_RELEASE_SHA256,
         VerifiedCommitTree,
     )
 
     root = Path(__file__).resolve().parents[1]
     restore_pre_v199_review_runner(repo)
+    published = {**V199_RELEASE_SHA256, **V198_RELEASE_SHA256}
     tree = None
     for relative in PRE_V198_CLAUDE_ACTION_FILES:
         path = repo / relative
@@ -182,7 +200,7 @@ def restore_pre_v198_claude_action(repo: Path) -> None:
         payload = path.read_bytes()
         if (
             payload != (root / relative).read_bytes()
-            and hashlib.sha256(payload).hexdigest() != V198_RELEASE_SHA256.get(relative)
+            and hashlib.sha256(payload).hexdigest() != published.get(relative)
         ):
             continue
         if tree is None:

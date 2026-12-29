@@ -37,6 +37,7 @@ from release_fixture_helpers import (
     V196_RELEASE_COMMIT,
     V197_RELEASE_COMMIT,
     V198_RELEASE_COMMIT,
+    V199_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -58,6 +59,7 @@ from release_fixture_helpers import (
     restore_pre_v197_claude_caller_404,
     restore_pre_v198_claude_action,
     restore_pre_v199_review_runner,
+    restore_pre_v1100_chat_runner,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -1205,8 +1207,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v199_release_repo(tmp_path):
-    repo = tmp_path / "v199-release"
+def v1100_release_repo(tmp_path):
+    repo = tmp_path / "v1100-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1222,6 +1224,13 @@ def v199_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.100 Claude chat runner selection")
+
+
+@pytest.fixture
+def v199_release_repo(v1100_release_repo):
+    repo, _ = v1100_release_repo
+    restore_pre_v1100_chat_runner(repo)
     return repo, commit(repo, "v1.99 review runner selection")
 
 
@@ -1479,6 +1488,20 @@ def test_v199_rejects_a_workflow_left_on_the_v198_runner(v199_release_repo, file
     (repo / relative).write_bytes(published.read_file(relative))
     with pytest.raises(ReleaseVerificationError):
         release_verifier.verify_commit_content(repo, "v1.99", commit(repo, "one old workflow"))
+
+
+def test_v1100_claude_chat_runner_release_boundary(v1100_release_repo):
+    supports = release_inventory.release_supports_claude_chat_runner_selection
+    assert not supports("v1.99") and not supports("v1.99.99")
+    assert supports("v1.100") and supports("v1.100.1")
+    repo, current = v1100_release_repo
+    verify = release_verifier.verify_commit_content
+    assert verify(repo, "v1.100", current) == current
+    assert verify(ROOT, "v1.99", V199_RELEASE_COMMIT) == V199_RELEASE_COMMIT
+    with pytest.raises(ReleaseVerificationError):
+        verify(repo, "v1.99", current)
+    with pytest.raises(ReleaseVerificationError):
+        verify(ROOT, "v1.100", V199_RELEASE_COMMIT)
 
 
 def test_v196_candidate_and_published_v195_bytes_are_mutually_exclusive(
