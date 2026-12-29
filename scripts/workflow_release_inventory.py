@@ -208,6 +208,7 @@ OPENCODE_CARRYOVER_VALIDATION_RELEASE = (1, 96)
 CLAUDE_CALLER_404_RELEASE = (1, 97)
 CLAUDE_OPUS_56_RELEASE = (1, 98)
 REVIEW_RUNNER_SELECTION_RELEASE = (1, 99)
+CLAUDE_CHAT_RUNNER_SELECTION_RELEASE = (1, 100)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -482,6 +483,12 @@ def release_supports_review_runner_selection(ref: str) -> bool:
     """Return whether private consumers can choose the runner of the review and the audit."""
 
     return _release_version(ref) >= REVIEW_RUNNER_SELECTION_RELEASE
+
+
+def release_supports_claude_chat_runner_selection(ref: str) -> bool:
+    """Return whether private consumers can choose the runner of the Claude chat."""
+
+    return _release_version(ref) >= CLAUDE_CHAT_RUNNER_SELECTION_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(

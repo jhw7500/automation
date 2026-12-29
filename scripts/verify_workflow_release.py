@@ -79,6 +79,7 @@ from scripts.workflow_release_inventory import (
     release_supports_opencode_carryover_validation,
     release_supports_claude_caller_404_guidance,
     release_supports_claude_opus_56,
+    release_supports_claude_chat_runner_selection,
     release_supports_commit_audit,
     release_supports_commit_audit_summary,
     release_supports_gemini_fallback_quota_reason,
@@ -8011,7 +8012,7 @@ EXPECTED_CLAUDE_FALLBACK_SHA256 = {
     "scripts/verify_claude_rollout_fallback.py": "9cbd45ae589006f4264aee148a7b6cfd3abd4d539fe270e18b5e581f0238d702",
     ".github/actions/review-invocation-budget/action.yml": "c05acbba8cac7e952867706a181eccaa25bc4f7baf720c5562dcbb71d1a04c90",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "cbcf4dd73bfaabaa66e99f5e12e567646f1151a24da76782c0204ec7832e0e1e",
-    ".github/workflows/claude.yml": "08f5e7a15d13a6d91861f913f678dfca3ceae00cd338573be58544d8d377e6ec",
+    ".github/workflows/claude.yml": "95efbedf61fa47391a51219435c01e43cf4bf23b06002d8d4167c24077fe4642",
     ".github/workflows/claude-code-review.yml": "212faf075196b6b556e790e08003459ed7b1e7cef66eff44485d499dcab39d73",
     ".github/workflows/opencode-auto-review.yml": "b3e7ba0eccfdd420650d27f7973296b6f5b026615635c539442308c71a290477",
     ".github/actions/recover-opencode-review/evidence.py": "085b3366a00ecd83af98410c1a3b2ae056e0f444579309e86cec9afd0990d170",
@@ -8024,10 +8025,18 @@ EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256 = {
     "scripts/verify_claude_rollout_fallback.py": "60837d9e8d410fa7482f3468f49bdfaa4deba8763978faa02d0481ecae1daf9e",
     ".github/actions/review-invocation-budget/action.yml": "4a346ba8d26ea88efe5cc0dfa9f33f080ac8167cf777156d4eef635f1293b8ed",
     ".github/actions/review-invocation-budget/review_invocation_budget.py": "20bd0068377f1a317cf7ba0dec372865fb767cde4b9d24b13a58b6d808dcf7e9",
-    ".github/workflows/claude.yml": "c1daa2f976251edb05b7656628192f6e28d04ce878a606a4d59eec76f9370e3c",
+    ".github/workflows/claude.yml": "4424dd29951e78f4166f365fedad6254d0ae5c19877cf6fe4f9b2f9f73805d17",
     ".github/workflows/claude-code-review.yml": "002a0e050c971e46bfbdf9104d54ad142a294807131588cf69d4ce9ebe64f45b",
     ".github/workflows/opencode-auto-review.yml": "23fa77993541accb13904777a588bc8cff2c9f2e2454f4c3e5f938e6d023880e",
     ".github/actions/recover-opencode-review/evidence.py": "5e0cc0b2caf39e193354a91867c72979eb0bc20a069d42cdd84675e436cd48ab",
+}
+V199_RELEASE_SHA256 = {
+    ".github/workflows/claude.yml":
+        "08f5e7a15d13a6d91861f913f678dfca3ceae00cd338573be58544d8d377e6ec",
+}
+V199_RELEASE_PARSED_SHA256 = {
+    ".github/workflows/claude.yml":
+        "c1daa2f976251edb05b7656628192f6e28d04ce878a606a4d59eec76f9370e3c",
 }
 V198_RELEASE_SHA256 = {
     ".github/workflows/claude-code-review.yml":
@@ -8092,7 +8101,7 @@ V194_RELEASE_PARSED_SHA256 = {
         "383aa39a0a626f70e6a0bd9f1dd047cb5399b16f47bf1644f3b2f5a67d82e8e1",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
-    ".github/workflows/claude.yml": "08f5e7a15d13a6d91861f913f678dfca3ceae00cd338573be58544d8d377e6ec",
+    ".github/workflows/claude.yml": "95efbedf61fa47391a51219435c01e43cf4bf23b06002d8d4167c24077fe4642",
     ".github/workflows/claude-code-review.yml": "212faf075196b6b556e790e08003459ed7b1e7cef66eff44485d499dcab39d73",
     ".github/workflows/gemini-review.yml": "d8557d1f6ac5f6d1ab07ccd5b3bdd8f4711224a157eb9c162e85dc8b7dd1396f",
     ".github/workflows/gemini-auto-review.yml": "86f6692312dd40cc9d3b456d75da46f2aa18595067a67ee374adca1ea454b9a3",
@@ -8104,7 +8113,7 @@ EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256 = {
     ".github/workflows/codex-model-review.yml": "f8001aa1feb2e94febd9d70138c83a1d74515d1c4b644b7c0b74986805402f2f",
 }
 EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256 = {
-    ".github/workflows/claude.yml": "c1daa2f976251edb05b7656628192f6e28d04ce878a606a4d59eec76f9370e3c",
+    ".github/workflows/claude.yml": "4424dd29951e78f4166f365fedad6254d0ae5c19877cf6fe4f9b2f9f73805d17",
     ".github/workflows/claude-code-review.yml": "002a0e050c971e46bfbdf9104d54ad142a294807131588cf69d4ce9ebe64f45b",
     ".github/workflows/gemini-review.yml": "bcd96c84fa7a79ddf531663371e92d262e7670ca5d05f759f97e7c11cefeae94",
     ".github/workflows/gemini-auto-review.yml": "7c4621f5795b202f5c3b9465c63b1a7b04525c61cbbf3b4a52423ccee9370a36",
@@ -8355,6 +8364,8 @@ def _fallback_parsed_seal(relative: str, value: object, ref: str = "v1.78.1") ->
     else:
         payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
     expected = EXPECTED_CLAUDE_FALLBACK_PARSED_SHA256[relative]
+    if not release_supports_claude_chat_runner_selection(ref):
+        expected = V199_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_review_runner_selection(ref):
         expected = V198_RELEASE_PARSED_SHA256.get(relative, expected)
     if not release_supports_claude_opus_56(ref):
@@ -8741,6 +8752,8 @@ def verify_claude_rollout_fallback_contract(
                          ".github/workflows/opencode-auto-review.yml"):
             _fallback_parsed_seal(relative, load(relative), ref)
         for relative, expected in EXPECTED_CLAUDE_FALLBACK_SHA256.items():
+            if not release_supports_claude_chat_runner_selection(ref):
+                expected = V199_RELEASE_SHA256.get(relative, expected)
             if not release_supports_review_runner_selection(ref):
                 expected = V198_RELEASE_SHA256.get(relative, expected)
             if not release_supports_claude_opus_56(ref):
@@ -8996,6 +9009,9 @@ def require_model_selection_variables(root: Path, ref: str) -> None:
         )
     expected_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_SHA256)
     expected_parsed_sha256 = dict(EXPECTED_MODEL_SELECTION_WORKFLOW_PARSED_SHA256)
+    if not release_supports_claude_chat_runner_selection(ref):
+        expected_sha256.update(V199_RELEASE_SHA256)
+        expected_parsed_sha256.update(V199_RELEASE_PARSED_SHA256)
     if not release_supports_review_runner_selection(ref):
         expected_sha256.update(V198_RELEASE_SHA256)
         expected_parsed_sha256.update(V198_RELEASE_PARSED_SHA256)
