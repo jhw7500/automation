@@ -124,6 +124,11 @@ The expression does not protect the runner. A pull request can name a runner lab
 workflow, so the runner must refuse a repository that is not private, before it registers and
 again before each job.
 
+`.github/runner` in this repository is such a runner, with one container per job. The head of
+its `run-once.sh` has the install steps. A job-start hook that only fails does not refuse a
+job, because the runner still runs steps marked `if: always()`. This runner's hook ends the
+runner itself.
+
 A runner for these jobs needs Bash, Git, `curl`, `gh`, `jq`, Python 3, Ruby, `unzip`, a UTF-8
 locale and outbound HTTPS.
 

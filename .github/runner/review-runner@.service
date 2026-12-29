@@ -1,0 +1,11 @@
+[Unit]
+Description=GitHub Actions review runner for %i, one container per job
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/share/review-runner/run-once.sh jhw7500/%i
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
