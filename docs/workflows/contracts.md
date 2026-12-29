@@ -148,9 +148,12 @@ runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-la
 Such a job has to work with what the image holds. The container refuses `sudo`, so the job cannot
 install system packages, and it reaches only HTTPS outside the local network. For tests that open
 a window, the image has `xvfb`, `xauth` and `libtk8.6`: install Python with
-`actions/setup-python` and start the tests with `xvfb-run -a`. Any other system package has to be
-added to the `Dockerfile`, and the image built again on the server. A runner that is already
-waiting still takes one job in the old image, unless its service is restarted while idle.
+`actions/setup-python` and start the tests with `xvfb-run -a`. For tests written in C it has
+`gcc`, `libc6-dev` and `make`. It also has `rg` and `shellcheck`. A step that installs one of
+these with `sudo` fails here, so run it only where the command is missing. Any other system
+package has to be added to the `Dockerfile`, and the image built again on the server. A runner
+that is already waiting still takes one job in the old image, unless its service is restarted
+while idle.
 
 The runner takes one job at a time, so these tests and the reviews wait for each other.
 

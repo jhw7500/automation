@@ -178,11 +178,16 @@ def test_the_image_carries_the_hook_where_the_runner_looks_for_it():
     assert lines[-1] == "USER runner"
 
 
-def test_the_image_can_open_a_window():
+@pytest.mark.parametrize(
+    "needed",
+    ({"libtk8.6", "xauth", "xvfb"}, {"gcc", "libc6-dev", "make"}, {"ripgrep", "shellcheck"}),
+    ids=("open-a-window", "compile-c", "check-files"),
+)
+def test_the_image_has_what_a_repository_needs_for_its_tests(needed):
     """A job cannot add these itself: the container refuses sudo."""
     text = (RUNNER / "Dockerfile").read_text(encoding="utf-8")
     [packages] = re.findall(r"apt-get install -y --no-install-recommends (.+) \\\n", text)
-    assert {"libtk8.6", "xauth", "xvfb"} <= set(packages.split())
+    assert needed <= set(packages.split())
 
 
 @pytest.fixture
