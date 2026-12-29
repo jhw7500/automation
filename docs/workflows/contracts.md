@@ -104,6 +104,33 @@ The same rollout retires `.github/workflows/commitlint.yml` and
 `.github/commitlint.config.mjs`. The fleet renderer removes those paths where they
 exist; repositories that never carried them receive only the audit caller.
 
+## Review and audit runner (v1.99)
+
+Private repositories share the account's GitHub-hosted minutes, and a job does not start
+without them. A private repository can send every job of `claude-code-review.yml` and
+`commit-evidence-audit.yml` to its own runner. Set one Actions repository variable to that
+runner's label, as a single label and not a list:
+
+```sh
+gh variable set REVIEW_RUNNER --repo OWNER/REPO --body LABEL
+```
+
+The `runs-on` expression in those two workflows selects the runner. A repository without the
+variable and every public repository keep `ubuntu-latest`. Callers pinned before v1.99 ignore
+the variable, and no other workflow reads it. The Claude rollout fallback starts in
+`claude.yml` on `ubuntu-latest`, so it still needs GitHub-hosted minutes.
+
+The expression does not protect the runner. A pull request can name a runner label in its own
+workflow, so the runner must refuse a repository that is not private, before it registers and
+again before each job.
+
+A runner for these jobs needs Bash, Git, `curl`, `gh`, `jq`, Python 3, Ruby, `unzip`, a UTF-8
+locale and outbound HTTPS.
+
+While the runner is offline or busy, its jobs wait. GitHub ends a job that has waited for 24
+hours. The audit job never fails its run, so a run whose audit did not start also shows
+`success`. Check the job itself.
+
 ## OpenCode original-attempt finalization recovery (v1.76)
 
 The separate `opencode-recover-finalization.yml` reusable workflow repairs only an

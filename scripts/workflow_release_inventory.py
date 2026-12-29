@@ -207,6 +207,7 @@ FAILED_REVIEW_RETRY_RELEASE = (1, 95)
 OPENCODE_CARRYOVER_VALIDATION_RELEASE = (1, 96)
 CLAUDE_CALLER_404_RELEASE = (1, 97)
 CLAUDE_OPUS_56_RELEASE = (1, 98)
+REVIEW_RUNNER_SELECTION_RELEASE = (1, 99)
 CARRYOVER_NONE_RELEASE = (1, 79)
 
 
@@ -475,6 +476,12 @@ def release_supports_claude_opus_56(ref: str) -> bool:
     """Return whether the Claude action installs a Claude Code that supports Opus 5.6."""
 
     return _release_version(ref) >= CLAUDE_OPUS_56_RELEASE
+
+
+def release_supports_review_runner_selection(ref: str) -> bool:
+    """Return whether private consumers can choose the runner of the review and the audit."""
+
+    return _release_version(ref) >= REVIEW_RUNNER_SELECTION_RELEASE
 
 
 def _with_claude_rollout_fallback_roots(
