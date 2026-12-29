@@ -178,6 +178,13 @@ def test_the_image_carries_the_hook_where_the_runner_looks_for_it():
     assert lines[-1] == "USER runner"
 
 
+def test_the_image_can_open_a_window():
+    """A job cannot add these itself: the container refuses sudo."""
+    text = (RUNNER / "Dockerfile").read_text(encoding="utf-8")
+    [packages] = re.findall(r"apt-get install -y --no-install-recommends (.+) \\\n", text)
+    assert {"libtk8.6", "xauth", "xvfb"} <= set(packages.split())
+
+
 @pytest.fixture
 def harmless_hook(tmp_path):
     """The hook with its kill replaced. The real one would end every process of this user."""
