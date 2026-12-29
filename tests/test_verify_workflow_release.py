@@ -36,6 +36,7 @@ from release_fixture_helpers import (
     V195_RELEASE_COMMIT,
     V196_RELEASE_COMMIT,
     V197_RELEASE_COMMIT,
+    V198_RELEASE_COMMIT,
     restore_historical_review_workflows,
     restore_pre_force_review_callers,
     restore_pre_v151_review_policy,
@@ -56,6 +57,7 @@ from release_fixture_helpers import (
     restore_pre_v196_opencode_carryover_validation,
     restore_pre_v197_claude_caller_404,
     restore_pre_v198_claude_action,
+    restore_pre_v199_review_runner,
     restore_pre_v170_opencode_finding_ids,
     restore_retired_manual_pr_review,
     restore_pre_v166_label_mismatch_decline,
@@ -1085,6 +1087,13 @@ def current_commit_audit_workflow_repo(tmp_path):
 
 
 @pytest.fixture
+def v189_commit_audit_workflow_repo(current_commit_audit_workflow_repo):
+    repo, _ = current_commit_audit_workflow_repo
+    restore_pre_v199_review_runner(repo)
+    return repo, commit(repo, "restore v1.89 commit audit workflow")
+
+
+@pytest.fixture
 def commit_audit_workflow_repo(current_commit_audit_workflow_repo):
     repo, _ = current_commit_audit_workflow_repo
     release_fixture_helpers.restore_pre_v189_commit_audit_summary(repo)
@@ -1102,16 +1111,16 @@ def test_v187_seals_commit_audit_workflow(commit_audit_workflow_repo):
         release_verifier._verify_commit_audit_workflow(tree, "v1.86")
 
 
-def test_v189_seals_commit_audit_summary_workflow(current_commit_audit_workflow_repo):
-    repo, candidate = current_commit_audit_workflow_repo
+def test_v189_seals_commit_audit_summary_workflow(v189_commit_audit_workflow_repo):
+    repo, candidate = v189_commit_audit_workflow_repo
     tree = release_verifier.VerifiedCommitTree.open(repo, candidate)
     release_verifier._verify_commit_audit_workflow(tree, "v1.89")
 
 
 def test_v188_and_v189_commit_audit_seals_are_mutually_exclusive(
-    current_commit_audit_workflow_repo,
+    v189_commit_audit_workflow_repo,
 ):
-    current_repo, current = current_commit_audit_workflow_repo
+    current_repo, current = v189_commit_audit_workflow_repo
     current_tree = release_verifier.VerifiedCommitTree.open(current_repo, current)
     with pytest.raises(ReleaseVerificationError):
         release_verifier._verify_commit_audit_workflow(current_tree, "v1.88")
@@ -1196,8 +1205,8 @@ def review_diagnostics_release_repo(tmp_path):
 
 
 @pytest.fixture
-def v198_release_repo(tmp_path):
-    repo = tmp_path / "v198-release"
+def v199_release_repo(tmp_path):
+    repo = tmp_path / "v199-release"
     repo.mkdir()
     for relative in RELEASE_PATHS:
         source, target = ROOT / relative, repo / relative
@@ -1213,6 +1222,13 @@ def v198_release_repo(tmp_path):
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
     git(repo, "config", "user.email", "test@example.com")
+    return repo, commit(repo, "v1.99 review runner selection")
+
+
+@pytest.fixture
+def v198_release_repo(v199_release_repo):
+    repo, _ = v199_release_repo
+    restore_pre_v199_review_runner(repo)
     return repo, commit(repo, "v1.98 Claude action for Opus 5.6")
 
 
@@ -1439,6 +1455,30 @@ def test_v198_rejects_v197_claude_action_pin(filename):
         match="Claude Code action is not the approved immutable commit",
     ):
         release_verifier._verify_claude_code_action_pin("v1.98", documents)
+
+
+def test_v199_review_runner_release_boundary(v199_release_repo):
+    supports = release_inventory.release_supports_review_runner_selection
+    assert not supports("v1.98") and not supports("v1.98.99")
+    assert supports("v1.99") and supports("v1.99.1")
+    repo, current = v199_release_repo
+    verify = release_verifier.verify_commit_content
+    assert verify(repo, "v1.99", current) == current
+    assert verify(ROOT, "v1.98", V198_RELEASE_COMMIT) == V198_RELEASE_COMMIT
+    with pytest.raises(ReleaseVerificationError):
+        verify(repo, "v1.98", current)
+    with pytest.raises(ReleaseVerificationError):
+        verify(ROOT, "v1.99", V198_RELEASE_COMMIT)
+
+
+@pytest.mark.parametrize("filename", ("claude-code-review.yml", "commit-evidence-audit.yml"))
+def test_v199_rejects_a_workflow_left_on_the_v198_runner(v199_release_repo, filename):
+    repo, _ = v199_release_repo
+    relative = f".github/workflows/{filename}"
+    published = release_verifier.VerifiedCommitTree.open(ROOT, V198_RELEASE_COMMIT)
+    (repo / relative).write_bytes(published.read_file(relative))
+    with pytest.raises(ReleaseVerificationError):
+        release_verifier.verify_commit_content(repo, "v1.99", commit(repo, "one old workflow"))
 
 
 def test_v196_candidate_and_published_v195_bytes_are_mutually_exclusive(

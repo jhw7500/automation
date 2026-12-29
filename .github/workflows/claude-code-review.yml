@@ -72,7 +72,7 @@ jobs:
       contents: read
       pull-requests: read
     name: Check if enabled
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     outputs:
       enabled: ${{ steps.check.outputs.enabled }}
       policy_run: ${{ steps.review_policy.outputs.run-review }}
@@ -150,7 +150,7 @@ jobs:
     #   github.event.pull_request.user.login == 'new-developer' ||
     #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
 
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       actions: read
@@ -272,6 +272,7 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           MAX_SECTION_CHARS: '6000'
+        shell: bash
         run: |
           set -euo pipefail
           CONTEXT_FILE="${RUNNER_TEMP:?}/claude-review-context.md"
@@ -884,6 +885,7 @@ jobs:
 
       - name: Enforce force-review claim
         if: ${{ always() && !cancelled() && inputs.force_review && steps.review-budget-claim.outputs.allow-invocation != 'true' }}
+        shell: bash
         run: |
           echo '::error::force-review was not authorized by the bounded review budget'
           exit 1
@@ -900,6 +902,7 @@ jobs:
       - name: Reset Claude review artifacts
         id: reset-claude-artifacts
         if: ${{ steps.prepare-diff.outputs.diff-ready == 'true' && steps.prepare-diff.outputs.diff-mode != 'unchanged' && steps.review-budget-claim.outputs.allow-invocation == 'true' }}
+        shell: bash
         run: |
           set -euo pipefail
           rm -f -- \
@@ -1739,7 +1742,7 @@ jobs:
     name: Workflow Skipped
     needs: check-enabled
     if: needs.check-enabled.outputs.enabled != 'true' || needs.check-enabled.outputs.policy_run != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Notice
         # 이 잡은 두 가지 이유로 돌 수 있으므로 하나로 단정하지 않는다. enabled 는
@@ -1749,6 +1752,7 @@ jobs:
         env:
           WORKFLOW_ENABLED: ${{ needs.check-enabled.outputs.enabled }}
           POLICY_REASON: ${{ needs.check-enabled.outputs.policy_reason }}
+        shell: bash
         run: |
           set -euo pipefail
           [[ "$POLICY_REASON" =~ ^[a-z_]*$ ]]

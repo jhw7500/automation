@@ -36,6 +36,11 @@ V194_RELEASE_COMMIT = "b475dd382347f35a3f7a4ffb1a84e75de74e2561"
 V195_RELEASE_COMMIT = "d4d53be187b2e16c3fb29d022f7a895a8ec06a18"
 V196_RELEASE_COMMIT = "940c41752162dbee0e913e6f5e9c319e23b87f69"
 V197_RELEASE_COMMIT = "8c7c5a19b2ff8cdaf3b62328ead4c7c9a7629a61"
+V198_RELEASE_COMMIT = "37c06408abf87b7e913510f4b8a8140768d66b1c"
+PRE_V199_REVIEW_RUNNER_FILES = (
+    ".github/workflows/claude-code-review.yml",
+    ".github/workflows/commit-evidence-audit.yml",
+)
 PRE_V198_CLAUDE_ACTION_FILES = (
     ".github/workflows/claude.yml",
     ".github/workflows/claude-code-review.yml",
@@ -134,15 +139,51 @@ def restore_pre_v196_opencode_carryover_validation(repo: Path) -> None:
         path.write_bytes(original)
 
 
-def restore_pre_v198_claude_action(repo: Path) -> None:
-    """Restore authenticated v1.97 Claude action pins."""
-    from scripts.verify_workflow_release import V197_RELEASE_SHA256, VerifiedCommitTree
+def restore_pre_v199_review_runner(repo: Path) -> None:
+    """Restore authenticated v1.98 review and commit-audit runner labels."""
+    from scripts.verify_workflow_release import (
+        V198_COMMIT_AUDIT_SHA256,
+        V198_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
 
     root = Path(__file__).resolve().parents[1]
+    published = {
+        **V198_RELEASE_SHA256,
+        V189_COMMIT_AUDIT_SUMMARY_PATH: V198_COMMIT_AUDIT_SHA256,
+    }
+    tree = None
+    for relative in PRE_V199_REVIEW_RUNNER_FILES:
+        path = repo / relative
+        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+            continue
+        if tree is None:
+            tree = VerifiedCommitTree.open(root, V198_RELEASE_COMMIT)
+        original = tree.read_file(relative)
+        assert hashlib.sha256(original).hexdigest() == published[relative]
+        path.write_bytes(original)
+
+
+def restore_pre_v198_claude_action(repo: Path) -> None:
+    """Restore authenticated v1.97 Claude action pins."""
+    from scripts.verify_workflow_release import (
+        V197_RELEASE_SHA256,
+        V198_RELEASE_SHA256,
+        VerifiedCommitTree,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    restore_pre_v199_review_runner(repo)
     tree = None
     for relative in PRE_V198_CLAUDE_ACTION_FILES:
         path = repo / relative
-        if not path.is_file() or path.read_bytes() != (root / relative).read_bytes():
+        if not path.is_file():
+            continue
+        payload = path.read_bytes()
+        if (
+            payload != (root / relative).read_bytes()
+            and hashlib.sha256(payload).hexdigest() != V198_RELEASE_SHA256.get(relative)
+        ):
             continue
         if tree is None:
             tree = VerifiedCommitTree.open(root, V197_RELEASE_COMMIT)
@@ -532,12 +573,13 @@ def restore_pre_v189_commit_audit_summary(repo: Path) -> None:
     restore_pre_v190_release(repo)
     path = repo / V189_COMMIT_AUDIT_SUMMARY_PATH
     root = Path(__file__).resolve().parents[1]
+    from scripts.verify_workflow_release import V198_COMMIT_AUDIT_SHA256, VerifiedCommitTree
+
     if (
         not path.is_file()
-        or path.read_bytes() != (root / V189_COMMIT_AUDIT_SUMMARY_PATH).read_bytes()
+        or hashlib.sha256(path.read_bytes()).hexdigest() != V198_COMMIT_AUDIT_SHA256
     ):
         return
-    from scripts.verify_workflow_release import VerifiedCommitTree
 
     tree = VerifiedCommitTree.open(root, V188_COMMIT_AUDIT_SUMMARY_BOUNDARY_COMMIT)
     path.write_bytes(tree.read_file(V189_COMMIT_AUDIT_SUMMARY_PATH))
