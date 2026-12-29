@@ -490,6 +490,47 @@ Manual mention/comment and manual-dispatch behavior remains available when the a
 caller is enabled. The disabled bootstrap template uses `workflows.<name>.enabled: false`
 for every common caller; enabling any of them is a later repository-owned PR.
 
+### Turning a workflow off without using a runner
+
+The `enabled` switch is read by the workflow's first job, `check-enabled`. A workflow with
+`enabled: false` therefore still starts on every event it listens to, and uses a runner for
+`check-enabled` and again for `Workflow Skipped`. The Gemini and OpenCode workflows run both
+jobs on `ubuntu-latest`. In a private repository where GitHub-hosted jobs do not start,
+`check-enabled` cannot run, so the switched-off workflow shows `failure` for each such event.
+
+In such a repository, keep `enabled: false` and also turn the caller off in GitHub:
+
+```sh
+gh workflow disable opencode.yml --repo OWNER/REPO
+```
+
+GitHub then starts no run for that file, not even for `workflow_dispatch` with `force_run`. It
+needs no release and no pull request, it applies to every branch at once, and a rollout that
+updates the file leaves it off. To use the workflow again, undo both: run `gh workflow enable`
+with the same arguments and set `enabled: true`.
+
+Rollout and audit read only the file, so they do not report a difference between the two
+switches. This read-only command prints the differences for the default branch:
+
+```bash
+repo=OWNER/REPO
+comm -3 \
+  <(gh workflow list --all --repo "$repo" --json path,state \
+      --jq '.[] | select(.state != "active") | .path | split("/")[-1] | rtrimstr(".yml")' | sort) \
+  <(gh api "repos/$repo/contents/.github/workflow-config.yml" \
+      -H 'Accept: application/vnd.github.raw+json' |
+    python3 -c 'import sys, yaml
+for name, item in yaml.safe_load(sys.stdin)["workflows"].items():
+    if (item or {}).get("enabled") is False: print(name)' | sort)
+```
+
+- A name in the first column is off only in GitHub. The file says the workflow is on, but
+  nothing starts it, and no failed run shows why.
+- A name in the second, indented column is off only in the file. That is normal where
+  GitHub-hosted jobs start. Where they do not, turn it off in GitHub too, unless the repository
+  has no such caller or the caller starts only from `workflow_call` or `workflow_dispatch`, as
+  `gemini-invoke`, `gemini-triage`, `gemini-issue-triage` and `gemini-scheduled-triage` do.
+
 ## Review controls and external App operation
 
 `review:request` and `review:skip` control only the managed Claude, Gemini, and OpenCode
