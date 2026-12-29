@@ -117,7 +117,7 @@ gh variable set REVIEW_RUNNER --repo OWNER/REPO --body LABEL
 
 The `runs-on` expression in those three workflows selects the runner. A repository without the
 variable and every public repository keep `ubuntu-latest`. Callers pinned before v1.99 ignore
-the variable, and no other workflow reads it. In callers pinned to v1.99, `claude.yml` still
+the variable, and no other shared workflow reads it. In callers pinned to v1.99, `claude.yml` still
 starts on `ubuntu-latest`, so the chat and the Claude rollout fallback need GitHub-hosted
 minutes there.
 
@@ -137,6 +137,22 @@ runner itself.
 
 A runner for these jobs needs Bash, Git, `curl`, `gh`, `jq`, Python 3, Ruby, `unzip`, a UTF-8
 locale and outbound HTTPS.
+
+A repository can also send its own Linux tests to this runner, with the same condition in that
+job:
+
+```yaml
+runs-on: ${{ github.event.repository.private && vars.REVIEW_RUNNER || 'ubuntu-latest' }}
+```
+
+Such a job has to work with what the image holds. The container refuses `sudo`, so the job cannot
+install system packages, and it reaches only HTTPS outside the local network. For tests that open
+a window, the image has `xvfb`, `xauth` and `libtk8.6`: install Python with
+`actions/setup-python` and start the tests with `xvfb-run -a`. Any other system package has to be
+added to the `Dockerfile`, and the image built again on the server. A runner that is already
+waiting still takes one job in the old image, unless its service is restarted while idle.
+
+The runner takes one job at a time, so these tests and the reviews wait for each other.
 
 While the runner is offline or busy, its jobs wait. GitHub ends a job that has waited for 24
 hours. The audit job never fails its run, so a run whose audit did not start also shows
