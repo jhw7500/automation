@@ -6,6 +6,8 @@ as unknown, never as zero, and any unknown value makes the exit code 1.
 
 - A run counts once, by its newest attempt, from its `review-outcome` notice. A run whose caller
   skipped the review job counts as skipped.
+- Not started: GitHub's own annotation says that it did not start the job, for example because of a
+  payment problem. Such a run is not in the number of runs. A cancelled run without a notice is unknown.
 - Findings: `accepted_count` for structured reviews; a free-form review has findings unless its text
   is exactly `No issues found.`. OpenCode's findings are not judged.
 - Cost: `total_cost_usd` in the job log of a completed Claude review, while GitHub keeps the log.
@@ -99,6 +101,7 @@ class Notice:
 
 
 CALLER_SKIPPED = Notice("skipped", "caller_skipped", None, None, None)
+NOT_STARTED = Notice("not_started", "job_not_started", None, None, None)
 
 
 @dataclass
@@ -162,6 +165,10 @@ def unread(item: Round) -> list[str]:
 # --- reading rules -------------------------------------------------------
 
 
+def _refused(check: dict) -> bool:
+    return any(note["message"].startswith("The job was not started because ") for note in check["annotations"]["nodes"])
+
+
 def pick_notice(suite: dict | None, reviewer: str) -> Notice:
     """Return what the newest review job (or `Workflow Skipped` job) that ran said."""
     unknown = Notice("unknown", "no_notice", None, None, None)
@@ -172,9 +179,11 @@ def pick_notice(suite: dict | None, reviewer: str) -> Notice:
     started = [check for check in checks if check["conclusion"] != "SKIPPED"]
     ran = [check for check in started if check["name"].split(" / ")[-1] in names]
     if not ran:
-        # The caller's own condition skipped the review job, so nothing was asked of the reviewer.
-        if len(started) < len(checks) and all(check["conclusion"] == "SUCCESS" for check in started):
-            return CALLER_SKIPPED
+        # Nothing was asked of the reviewer: the caller's own condition skipped the review job, or GitHub
+        # did not start a job that it needs.
+        broken = [check for check in started if check["conclusion"] != "SUCCESS"]
+        if len(started) < len(checks) and all(_refused(check) for check in broken):
+            return NOT_STARTED if broken else CALLER_SKIPPED
         return unknown
     newest = max(ran, key=lambda check: check["databaseId"])
     for note in reversed(newest["annotations"]["nodes"]):
@@ -187,7 +196,7 @@ def pick_notice(suite: dict | None, reviewer: str) -> Notice:
                 None if match[5] == "unknown" else int(match[5]),
                 newest["databaseId"],
             )
-    return Notice("unknown", "no_notice", None, None, newest["databaseId"])
+    return NOT_STARTED if _refused(newest) else Notice("unknown", "no_notice", None, None, newest["databaseId"])
 
 
 def _state(body: str, marker: str) -> dict | None:
@@ -483,11 +492,13 @@ def _counts(counter: Counter) -> str:
 
 
 def _reviewer_lines(reviewer: str, rounds: list[Round]) -> list[str]:
-    ran = [r for r in rounds if r.outcome != "skipped"]
+    ran = [r for r in rounds if r.outcome not in ("skipped", "not_started")]
     outcomes = Counter(r.outcome for r in ran)
+    unstarted = sum(r.outcome == "not_started" for r in rounds)
     done, failed = outcomes["performed"], outcomes["failed"]
     lines = [
-        f"{reviewer}: 실행 {len(ran)}건 (건너뜀 {len(rounds) - len(ran)})",
+        f"{reviewer}: 실행 {len(ran)}건 (건너뜀 {len(rounds) - len(ran) - unstarted}"
+        + (f" · 시작 못 함 {unstarted})" if unstarted else ")"),
         "  " + (" · ".join(f"{label} {outcomes[key]}" for key, label in OUTCOMES.items() if outcomes[key]) or "없음"),
     ]
     if done + failed:
@@ -556,9 +567,10 @@ def render(result: Result) -> str:
             missing = Counter(name for r in own for name in unread(r))
             unknown = ", ".join(f"{name} {missing[name]}" for name in ("결과", "실패 원인", "지적", "비용", "모델") if missing[name])
             lines.append(
-                f"  {repo:<18}{reviewer:<9} 실행 {len(own) - outcomes['skipped']:>3}"
+                f"  {repo:<18}{reviewer:<9} 실행 {len(own) - outcomes['skipped'] - outcomes['not_started']:>3}"
                 f"  완료 {outcomes['performed']:>3}  실패 {outcomes['failed']:>3}  건너뜀 {outcomes['skipped']:>3}"
-                f"  지적 {findings if REVIEWERS[reviewer].marker else '  -'}"
+                + (f"  시작 못 함 {outcomes['not_started']:>3}" if outcomes["not_started"] else "")
+                + f"  지적 {findings if REVIEWERS[reviewer].marker else '  -'}"
                 + (f"  비용 ${sum(costs):.2f}" if costs else "")
                 + (f"  [확인 불가: {unknown}]" if unknown else "")
             )

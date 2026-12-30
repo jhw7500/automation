@@ -116,38 +116,60 @@ def ready_checks(pr: dict, target: Target) -> str | None:
     expected = dict(state="OPEN", baseRefName=target.base, headRefName=target.branch,
                     baseRefOid=target.base_sha, headRefOid=target.head, title=target.title)
     labels = {label["name"] for label in pr["labels"]}
-    if (any(pr.get(k) != v for k, v in expected.items())
-            or pr["isDraft"] is not False or pr["isCrossRepository"] is not False
-            or pr["body"].replace("\r\n", "\n").rstrip("\n") != target.body.rstrip("\n")
-            or "review:skip" not in labels or "review:request" in labels
-            or pr["reviewDecision"] not in ("", "APPROVED")):
-        raise Blocked("PR identity, review decision or skip label mismatch")
-    checks = pr["statusCheckRollup"]
-    audit = pending = False
-    for check in checks:
+    differs = [name for name, value in expected.items() if pr.get(name) != value]
+    differs += [name for name, wrong in (
+        ("isDraft", pr["isDraft"] is not False),
+        ("isCrossRepository", pr["isCrossRepository"] is not False),
+        ("body", pr["body"].replace("\r\n", "\n").rstrip("\n") != target.body.rstrip("\n")),
+        ("labels", "review:skip" not in labels or "review:request" in labels),
+        ("reviewDecision", pr["reviewDecision"] not in ("", "APPROVED")),
+    ) if wrong]
+    if differs:
+        raise Blocked("PR identity, review decision or skip label mismatch: " + ", ".join(differs))
+    if missing_for_merge(pr):
+        return None
+    return json.dumps(pr["statusCheckRollup"], sort_keys=True)
+
+
+def missing_for_merge(pr: dict) -> list[str]:
+    """Name what the merge still waits for. A failed check stops it."""
+    waiting, failed, audit = [], [], False
+    for check in pr["statusCheckRollup"]:
         if check["__typename"] == "StatusContext":
-            if check["state"] in ("PENDING", "EXPECTED"):
-                pending = True
-            elif check["state"] != "SUCCESS":
-                raise Blocked("CI status failed")
+            name, result = check["context"], check["state"]
+            if result in ("PENDING", "EXPECTED"):
+                waiting.append(name)
+            elif result != "SUCCESS":
+                failed.append(f"{name} ({result})")
         elif check["__typename"] == "CheckRun":
+            name, result = " / ".join(filter(None, (check["workflowName"], check["name"]))), check["conclusion"]
             if check["status"] != "COMPLETED":
-                pending = True
-            elif check["conclusion"] not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
-                raise Blocked("CI check failed")
+                waiting.append(name)
+            elif result not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+                failed.append(f"{name} ({result})")
             elif (check["workflowName"] == "Commit evidence audit" and check["name"] == "audit / audit"
-                  and check["conclusion"] == "SUCCESS"):
+                  and result == "SUCCESS"):
                 audit = True
         else:
             raise Blocked("unknown CI result")
-    if pending or not audit or pr["mergeStateStatus"] != "CLEAN":
-        return None
-    return json.dumps(checks, sort_keys=True)
+    if failed:
+        raise Blocked("CI failed: " + ", ".join(failed))
+    if not audit:
+        waiting.append("a successful Commit evidence audit")
+    if pr["mergeStateStatus"] != "CLEAN":
+        waiting.append(f"mergeStateStatus {pr['mergeStateStatus']}")
+    return waiting
 
 
 def view(target: Target, number: int) -> dict:
     return json.loads(fleet_git.run(["gh", "pr", "view", str(number), "--repo", target.repo,
                                      "--json", FIELDS]))
+
+
+def base_head(target: Target) -> str:
+    """Read the branch itself. The pull request's `baseRefOid` can stay old after the branch moved."""
+    ref = json.loads(fleet_git.run(["gh", "api", f"repos/{target.repo}/git/ref/heads/{target.base}"]))
+    return ref["object"]["sha"]
 
 
 def read_after_merge(read):
@@ -164,18 +186,22 @@ def read_after_merge(read):
 
 def wait_and_merge(target: Target, number: int, timeout: int) -> None:
     deadline = time.monotonic() + timeout
-    previous, lost = None, 0
+    previous, lost, missing = None, 0, []
     while time.monotonic() < deadline:
         try:
             pr = view(target, number)
+            base = base_head(target)
         except READ_ERRORS:
             lost += 1
             if lost == READ_ATTEMPTS:
                 raise
-            current = None
+            current, missing = None, ["an answer from GitHub"]
         else:
             lost = 0
             current = ready_checks(pr, target)
+            missing = missing_for_merge(pr) or ["a second equal result"]
+            if base != target.base_sha:
+                raise Blocked(f"base moved to {base}, plan again")
         if current and current == previous and time.monotonic() < deadline:
             try:
                 fleet_git.run(["gh", "pr", "merge", str(number), "--repo", target.repo,
@@ -197,7 +223,7 @@ def wait_and_merge(target: Target, number: int, timeout: int) -> None:
             return
         previous = current
         time.sleep(min(INTERVAL, max(0, deadline - time.monotonic())))
-    raise Blocked("timed out waiting for stable CI")
+    raise Blocked("timed out waiting for stable CI: " + ", ".join(missing))
 
 
 def main(argv=None) -> int:
