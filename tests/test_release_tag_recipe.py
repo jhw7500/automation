@@ -100,8 +100,11 @@ def test_the_recipe_stops_before_it_writes(publish, tmp_path, problem):
     assert git(checkout, "tag") == ""
 
 
-def test_the_push_never_replaces_a_tag_that_appeared_meanwhile(publish, tmp_path):
+@pytest.mark.parametrize("push_setting", ["", "+refs/tags/*:refs/tags/*"])
+def test_the_push_never_replaces_a_tag_that_appeared_meanwhile(publish, tmp_path, push_setting):
     run, origin, checkout = publish
+    if push_setting:
+        git(checkout, "config", "remote.origin.push", push_setting)
     # The first verification runs after the tag was read. Let another writer take the name there.
     tool = tmp_path / "bin/python3"
     tool.write_text(tool.read_text().replace("exit ", f'git -C "{origin}" tag {TAG} main\nexit '))

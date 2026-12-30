@@ -437,15 +437,16 @@ stored="$(git config --local --get-all remote.origin.url)" && test "${stored%.gi
     --ref "$RELEASE" --expected-commit "$MERGE_SHA" --commit-only &&
   git -c user.name='Automation workflow release' -c user.email='noreply@github.com' \
     tag --annotate --no-sign --message "automation workflow release $RELEASE" "$RELEASE" "$MERGE_SHA" &&
-  git push --no-follow-tags origin "refs/tags/$RELEASE" &&
+  git push --no-follow-tags origin "refs/tags/$RELEASE:refs/tags/$RELEASE" &&
   python3 -m scripts.verify_workflow_release \
     --ref "$RELEASE" --expected-commit "$MERGE_SHA" --remote origin
 ```
 
-The push has no force option, so `origin` refuses it when another tag took the name in the
-meantime. If the push fails, read the tag on `origin` first. Only when it is absent, delete the
-local tag with `git tag --delete "$RELEASE"` and start again. If only the last command fails, the
-tag is already public: correct the cause and run that command again.
+The push has no force option and names its destination, so `origin` refuses it when another tag
+took the name in the meantime, also when `remote.origin.push` is set. If the push fails, read the
+tag on `origin` first. Only when it is absent, delete the local tag with
+`git tag --delete "$RELEASE"` and start again. If only the last command fails, the tag is already
+public: correct the cause and run that command again.
 
 ### Set the release and the workspace
 
@@ -764,8 +765,12 @@ new targets, config drift, template edits, mode changes or any other difference.
    before the pull request was created, delete the rollout branch if it was
    pushed and start again at step 1. Once the pull request exists, step 1
    refuses the target and this command refuses the old base. Keep that pull
-   request, replace `review:skip` with `review:request` and finish it through
-   [Review, merge, and recovery](#review-merge-and-recovery).
+   request with its `review:skip` label and finish it through
+   [Review, merge, and recovery](#review-merge-and-recovery) with a review by a
+   person or by the Codex App. Do not add `review:request` for a Claude review:
+   the update changes the Claude caller, so that run fails with
+   [`workflow_validation_mismatch`](workflows/contracts.md#claude-schema-3-failure-and-fallback-variants)
+   and reviews nothing.
 6. Run the full read-only audit and reconcile every configured branch before
    changing the central default. Keep the central default change under the
    normal central review policy.

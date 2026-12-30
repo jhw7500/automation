@@ -226,13 +226,16 @@ previous request ceiling.
 ### Filtering Claude Reviews by Author
 
 The `claude-review` job in this repository's `claude-code-review.yml` already has an `if` that checks
-the workflow switch and the review policy. Keep both checks and add the author condition with `&&`:
+the workflow switch and the review policy. Keep both checks and add the author condition with `&&`.
+The event check keeps reviews that a person dispatches or requests in a comment, because those runs
+carry no pull request author:
 
 ```yaml
 if: |
   needs.check-enabled.outputs.enabled == 'true' &&
   needs.check-enabled.outputs.policy_run == 'true' &&
-  (github.event.pull_request.user.login == 'external-contributor' ||
+  (github.event_name != 'pull_request' ||
+   github.event.pull_request.user.login == 'external-contributor' ||
    github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR')
 ```
 
