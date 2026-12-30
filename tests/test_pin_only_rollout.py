@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from itertools import repeat
 import subprocess
 from dataclasses import replace
@@ -7,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import pin_only_rollout as pin
-from scripts.prepare_workflow_rollout import FileChange
+from scripts.prepare_workflow_rollout import FileChange, ManagedResult, RenderPlan
+from scripts.validate_change_evidence import validate_text
 
 OLD = SimpleNamespace(ref="v1.96", commit="1" * 40)
 NEW = SimpleNamespace(ref="v1.97", commit="2" * 40)
@@ -324,6 +326,145 @@ Refs https://github.com/jhw7500/automation/issues/168
     assert result.branch == pin.fleet.rollout_branch(NEW.ref, "ported", "main")
     assert calls == [plan, ((snap, args.head, BASE, plan), result.branch)]
     assert result.body == body.read_text()
+
+REFERENCE = "https://github.com/jhw7500/automation/issues/305"
+PREPARE = ["--repo", "example", "--base", "ported", "--from-ref", OLD.ref, "--to-ref", NEW.ref]
+
+
+def git(path, *args):
+    return subprocess.check_output(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                    *args], cwd=path, text=True).strip()
+
+
+@pytest.fixture
+def consumer(monkeypatch, tmp_path):
+    """One consumer whose GitHub remote is a local bare repository. Git runs for real."""
+    seed, origin = tmp_path / "seed", tmp_path / "origin.git"
+    for change in (CONFIG, CALLER):
+        path = seed / change.path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(change.before)
+    (seed / "app.py").write_text("print()\n")
+    git(tmp_path, "init", "-q", "-b", "ported", str(seed))
+    git(seed, "add", "--all")
+    git(seed, "commit", "-q", "--no-gpg-sign", "-m", "base")
+    git(tmp_path, "clone", "-q", "--bare", str(seed), str(origin))
+    base = git(seed, "rev-parse", "HEAD")
+    config = SimpleNamespace(owner="jhw7500", profiles={"example": SimpleNamespace(
+        additional_branches=("ported",))})
+    changes = (CONFIG, CALLER)
+    catalog = SimpleNamespace(managed_paths={c.path for c in changes}, entries=[
+        SimpleNamespace(path=c.path, kind="required") for c in changes])
+    state = SimpleNamespace(
+        origin=origin, base=base, changes=changes, previous="current", history=(), checked=[],
+        old=SimpleNamespace(**vars(OLD), config=config, catalog=catalog),
+        new=SimpleNamespace(**vars(NEW), config=config, catalog=catalog))
+
+    def clone(owner, repo, workspace, branch):
+        assert (owner, repo) == ("jhw7500", "example")
+        path = workspace / repo
+        git(workspace, "clone", "-q", "--single-branch", "--branch", branch, str(origin), str(path))
+        return pin.fleet_git.RepositorySnapshot(path, "main", git(path, "rev-parse", "HEAD"),
+                                                frozenset(), frozenset(), branch)
+
+    def render(snapshot, release, repo, *, bootstrap):
+        if release is state.old:
+            return SimpleNamespace(status=state.previous)
+        return RenderPlan("drift", "pins differ", state.changes, frozenset(), frozenset(),
+                          tuple(ManagedResult(c.path, c.after, "100644") for c in state.changes),
+                          snapshot.base_sha)
+
+    def remote_branch(snapshot, branch):
+        found = git(snapshot.path, "ls-remote", "origin", f"refs/heads/{branch}")
+        return found.split()[0] if found else None
+
+    monkeypatch.setattr(pin.fleet_git, "clone_branch", clone)
+    monkeypatch.setattr(pin.fleet_git, "remote_branch_sha", remote_branch)
+    monkeypatch.setattr(pin.fleet_git, "refetch_branch", lambda snapshot: state.base)
+    monkeypatch.setattr(pin.fleet_git, "list_rollout_prs", lambda *args: state.history)
+    monkeypatch.setattr(pin.fleet_git, "verify_change_reference", state.checked.append)
+    monkeypatch.setattr(pin.fleet, "render_rollout_plan", render)
+    monkeypatch.setattr(pin.fleet, "validate_managed_result", lambda *args, **kw: state.checked.append("render"))
+    monkeypatch.setattr(pin, "materialize_release_bundle", lambda automation, ref, remote: nullcontext(
+        {OLD.ref: state.old, NEW.ref: state.new}[ref]))
+    return state
+
+
+def prepare(target, *flags):
+    return pin.main([*PREPARE, "--change-reference", REFERENCE, "--prepare", str(target), *flags])
+
+
+def test_a_prepared_update_passes_the_check_once_it_is_pushed(consumer, tmp_path, capsys):
+    target = tmp_path / "work"
+    assert prepare(target) == 0
+    clone, body = target / "example", target / "body.md"
+    branch = pin.fleet.rollout_branch(NEW.ref, "ported", "main")
+    head = git(clone, "rev-parse", "HEAD")
+    assert capsys.readouterr().out == f"PREPARED jhw7500/example ported {branch} {consumer.base} {head}\n"
+    assert consumer.checked == [REFERENCE, "render"]
+
+    assert git(clone, "symbolic-ref", "HEAD") == f"refs/heads/{branch}"
+    assert git(clone, "rev-parse", "HEAD^") == consumer.base
+    assert git(clone, "status", "--porcelain") == ""
+    assert git(clone, "diff", "--name-only", "HEAD^").splitlines() == sorted(str(c.path) for c in consumer.changes)
+    assert all((clone / c.path).read_bytes() == c.after for c in consumer.changes)
+    assert git(consumer.origin, "for-each-ref", "--format=%(refname)") == "refs/heads/ported"
+
+    assert validate_text(body.read_text(), kind="pull-request").valid
+    assert REFERENCE in body.read_text()
+    git(clone, "push", "-q", "origin", branch)
+    assert pin.main([*PREPARE, "--base-sha", consumer.base, "--head", head, "--body-file", str(body)]) == 0
+    assert capsys.readouterr().out == (
+        f"ELIGIBLE jhw7500/example ported {branch} {head} chore: 공용 워크플로를 {NEW.ref}로 갱신한다\n")
+
+
+@pytest.mark.parametrize("failure,message", [
+    ("old drift", "old release must be current"),
+    ("other change", "unexpected path: src/app.py"),
+    ("moved base", "base moved"),
+    ("pushed branch", "already has a branch or a pull request"),
+    ("closed pull request", "already has a branch or a pull request"),
+    ("pull request as reference", "--change-reference must be an issue URL"),
+])
+def test_an_update_that_cannot_be_prepared_leaves_nothing_behind(consumer, tmp_path, capsys, failure, message):
+    flags = []
+    if failure == "old drift":
+        consumer.previous = "drift"
+    elif failure == "other change":
+        consumer.changes += (replace(CALLER, path=PurePosixPath("src/app.py")),)
+    elif failure == "moved base":
+        flags = ["--base-sha", BASE]
+    elif failure == "pushed branch":
+        git(consumer.origin, "branch", pin.fleet.rollout_branch(NEW.ref, "ported", "main"), "ported")
+    elif failure == "pull request as reference":
+        flags = ["--change-reference", "https://github.com/jhw7500/automation/pull/306"]
+    else:
+        consumer.history = (object(),)
+    target = tmp_path / "work"
+    assert prepare(target, *flags) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("BLOCKED ") and message in out
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("flags", [
+    ["--prepare", "new"],
+    ["--prepare", ".", "--change-reference", REFERENCE],
+    ["--prepare", "new", "--change-reference", REFERENCE, "--head", HEAD],
+    ["--prepare", "new", "--change-reference", REFERENCE, "--body-file", "body"],
+    ["--prepare", "new", "--change-reference", REFERENCE, "--pr", "2", "--confirm"],
+    ["--change-reference", REFERENCE, "--base-sha", BASE, "--head", HEAD, "--body-file", "body"],
+    ["--head", HEAD, "--body-file", "body"],
+    ["--base-sha", BASE, "--body-file", "body"],
+    ["--base-sha", BASE, "--head", HEAD],
+])
+def test_prepare_and_check_take_their_own_arguments(monkeypatch, tmp_path, flags):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(pin, "materialize_release_bundle", lambda *args, **kw: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as error:
+        pin.main([*PREPARE, *flags])
+    assert error.value.code == 2
+
 
 @pytest.mark.parametrize("parents", [[], [HEAD, BASE], ["5" * 40, HEAD], [BASE, "6" * 40]])
 def test_changed_merge_parents_are_not_reported_as_success(monkeypatch, parents, capsys):

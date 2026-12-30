@@ -12,11 +12,12 @@ callers pin that 40-character commit rather than the tag text.
 
 Where to start for a release now:
 
-1. [Set the release and the workspace](#set-the-release-and-the-workspace), then run the
+1. [Publish the tag of the release](#publish-the-tag-of-a-release) when it does not exist yet.
+2. [Set the release and the workspace](#set-the-release-and-the-workspace), then run the
    [plan](#1-read-only-plan).
-2. Update repositories that are already managed with
+3. Update repositories that are already managed with
    [Pin-only consumer updates](#pin-only-consumer-updates).
-3. Finish with the [audit](#4-read-only-audit).
+4. Finish with the [audit](#4-read-only-audit).
 
 The sections marked as a record, and those named after `v1.76` or `v1.78.x`, describe releases
 that are complete. Their tag-publication scripts accept only the tags they name.
@@ -407,6 +408,43 @@ done <<< "$REMOTE_TAGS"
 The original Task 9 block records the completed `v1.40` procedure. The block above replaced it
 for the `v1.40.1` patch release.
 
+### Publish the tag of a release
+
+Publish after the pull request that binds the release has merged and its CI on `main` has passed.
+Publishing a tag needs its own approval. A tag is never moved or recreated: correct a wrong
+release with a new one.
+
+Run this from a clean automation checkout at the reviewed merge commit. Everything before the
+`git tag` line only reads. It stops when `origin` does not read from and push to the public address,
+when the checkout or public `main` is another commit, when the tag exists on `origin`, or when the
+commit does not satisfy the release contract.
+
+```bash
+export RELEASE='v<major>.<minor>'
+export MERGE_SHA='<40-character-merge-commit>'
+PUBLIC='https://github.com/jhw7500/automation'
+fetch="$(git config --local --get-all remote.origin.url)" && test "${fetch%.git}" = "$PUBLIC" &&
+  push="$(git remote get-url --push --all origin)" && test "${push%.git}" = "$PUBLIC" &&
+  test "$(git rev-parse HEAD)" = "$MERGE_SHA" &&
+  test -z "$(git status --porcelain)" &&
+  main="$(git ls-remote origin refs/heads/main)" &&
+  test "${main%%[[:space:]]*}" = "$MERGE_SHA" &&
+  published="$(git ls-remote origin "refs/tags/$RELEASE")" &&
+  test -z "$published" &&
+  python3 -m scripts.verify_workflow_release \
+    --ref "$RELEASE" --expected-commit "$MERGE_SHA" --commit-only &&
+  git -c user.name='Automation workflow release' -c user.email='noreply@github.com' \
+    tag --annotate --no-sign --message "automation workflow release $RELEASE" "$RELEASE" "$MERGE_SHA" &&
+  git push origin "refs/tags/$RELEASE" &&
+  python3 -m scripts.verify_workflow_release \
+    --ref "$RELEASE" --expected-commit "$MERGE_SHA" --remote origin
+```
+
+The push has no force option, so `origin` refuses it when another tag took the name in the
+meantime. If the push fails, read the tag on `origin` first. Only when it is absent, delete the
+local tag with `git tag --delete "$RELEASE"` and start again. If only the last command fails, the
+tag is already public: correct the cause and run that command again.
+
 ### Set the release and the workspace
 
 The commands below run the tools of a clean, complete checkout of this repository's `main` and
@@ -639,29 +677,43 @@ fleet plan first. The following path is for updates between verified releases
 of already managed repositories. Use the regular review path for bootstrap,
 new targets, config drift, template edits, mode changes or any other difference.
 
-1. For each planned target use the exact single commit produced from the
-   observed base and the validated render. Use the branch returned by
-   `rollout_workflow_fleet.rollout_branch(to_ref, base, default_branch)`.
-   Preserve the release reference in the commit and PR evidence. Respect
-   repository-specific push and merge approvals. Push the topic branch only.
-2. Prepare and validate a private Change Evidence v1 body with `jhw-pr`.
-   Start the Changes field with this exact line, substituting the owner/repo,
-   branch, new tag and its full commit. Keep the backticks and omit any blank
-   line between the heading and the first bullet.
-
-   ```markdown
-   ### Changes
-   - Fleet target `jhw7500/wlan-package` `master` `v1.97` `8c7c5a19b2ff8cdaf3b62328ead4c7c9a7629a61`
-   ```
-
-   From the central checkout, use the approved manifest base, the pushed
-   commit and that exact body snapshot. Keep those inputs for both calls.
-   The example uses Bash and expects the two tags to exist locally and on origin.
+1. For each planned target prepare the commit and a draft of the PR body from
+   the central checkout. The examples use Bash and expect the two tags to exist
+   locally and on origin. The reference is the issue that records the rollout
+   change. A pull request URL is refused, because the PR body must name an issue.
 
    ```bash
-   target=(--from-ref "$OLD_TAG" --to-ref "$NEW_TAG" --repo "$REPO"
-           --base "$BASE" --base-sha "$BASE_SHA" --head "$HEAD_SHA"
-           --body-file "$VALIDATED_BODY")
+   release=(--from-ref "$OLD_TAG" --to-ref "$NEW_TAG" --repo "$REPO" --base "$BASE")
+   WORK="$(mktemp -d)/update"
+   python3 -m scripts.pin_only_rollout "${release[@]}" --prepare "$WORK" \
+     --change-reference 'https://github.com/jhw7500/automation/issues/<issue-number>'
+   ```
+
+   The command only reads GitHub. It runs the checks of step 2 on the base and
+   the render, and also stops when the rollout branch or a pull request for it
+   exists, also a closed one. Add `--base-sha` to stop when the base is no
+   longer the one of the approved plan. It then leaves the rollout commit in the
+   clone `$WORK/$REPO`, writes `$WORK/body.md` and prints one line:
+
+   ```text
+   PREPARED <owner/repo> <base> <branch> <base SHA> <head SHA>
+   ```
+
+   Set `BRANCH`, `BASE_SHA` and `HEAD_SHA` from that line. Add to the body what
+   the release changes for this repository and keep its `- Fleet target` line,
+   which must stay the first line of the Changes field. Respect
+   repository-specific push and merge approvals. Push the topic branch only.
+   The clone follows only the base branch, so the second command records the
+   pushed branch for the PR command of step 4.
+
+   ```bash
+   git -C "$WORK/$REPO" push origin "refs/heads/$BRANCH"
+   git -C "$WORK/$REPO" fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+   ```
+2. Check the pushed commit and the final body. Keep these inputs for step 5.
+
+   ```bash
+   target=("${release[@]}" --base-sha "$BASE_SHA" --head "$HEAD_SHA" --body-file "$WORK/body.md")
    python3 -m scripts.pin_only_rollout "${target[@]}"
    ```
 
@@ -678,8 +730,9 @@ new targets, config drift, template edits, mode changes or any other difference.
    off grant through the installed workflow. A changed head needs a fresh
    decision. Keep the usual gates for ineligible targets.
 4. For each approved target the controller creates a draft through the canonical
-   Tribunal PR command from the consumer checkout with `--draft --label review:skip`,
-   the selected base, printed title and validated body. Verify the published
+   Tribunal PR command from the consumer checkout `$WORK/$REPO` with `--draft --label review:skip`,
+   the selected base, printed title and validated body. The Tribunal needs `.review/` in that
+   clone's `.git/info/exclude`. Verify the published
    draft, both OIDs and skip label before marking ready. Do not request Codex,
    Gemini or another App. The label controls managed workflows only. Independently
    configured GitHub Apps may still run. Never use the general publisher to
