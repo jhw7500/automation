@@ -38,6 +38,15 @@ def check(number, name, conclusion="SUCCESS", message=None) -> dict:
     }
 
 
+def blocked(number, name) -> dict:
+    """A job that GitHub refused to start, with the text it put on one on 2026-12-29."""
+    text = (
+        "The job was not started because recent account payments have failed or your spending limit needs to be "
+        "increased. Please check the 'Billing & plans' section in your settings"
+    )
+    return {**check(number, name, "FAILURE"), "annotations": {"nodes": [{"title": "", "message": text}]}}
+
+
 def suite(*checks, more=False) -> dict:
     return {"checkRuns": {"pageInfo": {"hasNextPage": more}, "nodes": list(checks)}}
 
@@ -163,6 +172,26 @@ def test_a_run_whose_caller_skipped_the_review_was_not_asked() -> None:
     assert broken.outcome == "unknown"
     assert card.pick_notice(suite(check(5, "check-secret")), "opencode").outcome == "unknown"
     assert card.pick_notice(suite(), "opencode").outcome == "unknown"
+
+
+def test_a_review_that_github_did_not_start_is_not_a_review_with_an_unknown_result() -> None:
+    gate, review = "gemini-review / Check if enabled", "gemini-review / gemini-review"
+    skipped = check(6, review, "SKIPPED")
+    found = card.pick_notice(suite(blocked(5, gate), skipped), "gemini")
+    assert found == card.Notice("not_started", "job_not_started", None, None, None)
+    # The same refusal can hit the review job itself, also on a later attempt.
+    message = notice(reviewer="gemini")
+    assert card.pick_notice(suite(check(5, gate), blocked(6, review)), "gemini").outcome == "not_started"
+    assert card.pick_notice(suite(check(5, review, message=message), blocked(6, review)), "gemini").outcome == "not_started"
+    assert card.pick_notice(suite(blocked(5, review), check(6, review, message=message)), "gemini").outcome == "performed"
+
+
+def test_any_other_run_without_a_notice_stays_unknown() -> None:
+    gate, skipped = "gemini-review / Check if enabled", check(6, "gemini-review / gemini-review", "SKIPPED")
+    for others in ([check(5, gate, "CANCELLED")], [check(5, gate, "FAILURE")], [blocked(4, "x / lint"), check(5, gate, "FAILURE")]):
+        assert card.pick_notice(suite(*others, skipped), "gemini").outcome == "unknown"
+    # Without a skipped review job the suite says nothing about a review.
+    assert card.pick_notice(suite(blocked(5, "x / lint")), "gemini").outcome == "unknown"
 
 
 def test_opencode_notice_is_read_from_either_job() -> None:
@@ -457,6 +486,21 @@ def test_table_shows_rates_reasons_cost_and_overlap(github) -> None:
     assert "Codex 지적 없음 1건 중 claude만 지적 0건" in text
     assert "gemini: 실행 1건" in text
     assert "publication_failed 1" in text
+
+
+def test_reviews_that_did_not_start_are_counted_apart(github) -> None:
+    before = card.render(collect(github))
+    assert "시작 못 함" not in before
+    broken = next(r for r in github.repos["alpha"]["runs"] if r["id"] == 5)
+    broken["suite"] = suite(blocked(50, "x / Check if enabled"), check(51, "x / claude-review", "SKIPPED"))
+    result = collect(github)
+    text = card.render(result)
+    assert "claude: 실행 3건 (건너뜀 2 · 시작 못 함 1)" in text
+    assert "완료 2 · 실패 1\n" in text
+    row = next(line for line in text.splitlines() if line.startswith("  alpha") and "claude" in line)
+    assert "실행   3" in row and "건너뜀   2  시작 못 함   1" in row
+    assert "확인 불가" not in text
+    assert result.incomplete is False
 
 
 def test_a_failure_caused_by_the_weekly_limit_is_named(github) -> None:

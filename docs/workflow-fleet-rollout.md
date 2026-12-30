@@ -664,9 +664,12 @@ new targets, config drift, template edits, mode changes or any other difference.
    by default (`--timeout` in seconds). Two matching polls 30 seconds apart must
    show a clean merge state, a successful Commit evidence audit and no pending
    or failed CI. Skipped or neutral checks alone cannot authorize a merge.
+   Each poll also reads the base branch itself and stops when it moved, because
+   the pull request can keep showing the old base commit.
    The merge request pins the head. GitHub does not atomically pin the base,
-   labels or check set with this command. The tool verifies both merge parents
-   after the write. On a mismatch, stop the rollout and audit the merge that
+   labels or check set with this command, so a base that moves between the last
+   read and the merge is not caught before the write. The tool verifies both
+   merge parents after the write. On a mismatch, stop the rollout and audit the merge that
    already occurred before taking any recovery action. If a label or check changes after the
    last read, inspect the resulting merge and audit before proceeding.
    A blocked or uncertain result requires inspection. Refresh a moved base,

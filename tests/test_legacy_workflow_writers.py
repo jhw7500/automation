@@ -289,6 +289,7 @@ def test_fleet_ci_covers_policy_canonical_code_tests_and_docs() -> None:
         "docs/workflow-fleet-rollout.md",
         "docs/workflows/**/*.md",
         "examples/baseline-workflows/README.md",
+        str(IMPLEMENTATION_PLAN.relative_to(ROOT)),
         "docs/superpowers/specs/2026-08-13-common-workflow-standardization-design.md",
     }
     for event in ("pull_request", "push"):
