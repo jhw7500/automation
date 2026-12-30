@@ -1,9 +1,10 @@
-"""Verify consumer pin updates and optionally merge a reviewed release after CI."""
+"""Prepare and verify consumer pin updates and optionally merge a reviewed release after CI."""
 import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -21,6 +22,29 @@ READ_ATTEMPTS = 3
 READ_ERRORS = (fleet_git.FleetGitError, json.JSONDecodeError)
 FIELDS = ("state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,baseRefOid,"
           "title,body,labels,reviewDecision,mergeStateStatus,statusCheckRollup,mergeCommit")
+
+# Only what the preparation itself establishes. The operator adds what the release changes for the consumer.
+BODY = """### Contract version
+v1
+
+### Summary
+`{repo}`의 공용 워크플로를 {old}에서 {new}로 갱신한다.
+
+### Changes
+{marker}
+- 설정의 릴리스 버전과 공용 워크플로 참조만 바꾼다. 공급자 설정과 자동 리뷰 사용 여부는 그대로다.
+
+### Validation
+- `python3 -m scripts.pin_only_rollout --prepare`: 이전 릴리스와 일치하고, 버전과 커밋 참조만 바뀌고, 렌더 검사를 통과했다.
+- 이 저장소의 시험은 준비 단계에서 실행하지 않았다.
+
+### Impact and risks
+- 머지하면 이 저장소의 공용 워크플로가 {new}로 실행된다.
+- 문제가 생기면 이 PR을 되돌린다.
+
+### Related issue
+Refs {reference}
+"""
 
 
 class Blocked(Exception):
@@ -67,11 +91,12 @@ def require_pins(changes: tuple[FileChange, ...], old: ReleaseBundle, new: Relea
             raise Blocked(f"non-pin change: {change.path}")
 
 
-def verify(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> Target:
+def plan_pins(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path):
+    """Clone the base and plan its update. Stop unless only the pins change."""
     if args.repo not in old.config.profiles or args.repo not in new.config.profiles:
         raise Blocked("repository must be configured in both releases")
     snapshot = fleet_git.clone_branch(new.config.owner, args.repo, workspace, args.base)
-    if snapshot.base_sha != args.base_sha:
+    if args.base_sha not in (None, snapshot.base_sha):
         raise Blocked("base moved")
     for bundle in (old, new):
         profile = bundle.config.profiles[args.repo]
@@ -87,7 +112,36 @@ def verify(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> Tar
     require_pins(plan.changes, old, new)
     fleet.validate_managed_result(snapshot.path, new, plan, fleet._resolve_actionlint(args.actionlint),
                                   bootstrap=False)
-    branch = fleet.rollout_branch(new.ref, args.base, snapshot.default_branch)
+    return snapshot, plan, fleet.rollout_branch(new.ref, args.base, snapshot.default_branch)
+
+
+def fleet_marker(args, new: ReleaseBundle) -> str:
+    """The Changes line that binds a pull request body to one verified target."""
+    return f"- Fleet target `{new.config.owner}/{args.repo}` `{args.base}` `{new.ref}` `{new.commit}`"
+
+
+def prepare(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> None:
+    """Leave one clone with the rollout commit and a draft body. Nothing is written to GitHub."""
+    fleet_git.verify_change_reference(args.change_reference)
+    snapshot, plan, branch = plan_pins(args, old, new, workspace)
+    if (fleet_git.remote_branch_sha(snapshot, branch) is not None
+            or fleet_git.list_rollout_prs(new.config.owner, args.repo, branch)):
+        raise Blocked(f"{branch} already has a branch or a pull request")
+    commit = fleet.construct_rollout_commit(snapshot, snapshot.base_sha, new.ref, plan, new.catalog,
+                                            change_reference=args.change_reference)
+    fleet.validate_commit_tree(snapshot, commit.head_sha, snapshot.base_sha, plan)
+    # The commit came from a private index. Bring the clone's own index to it.
+    fleet_git.run([*fleet.GIT_PREFIX, "reset", "--quiet"], cwd=snapshot.path)
+    args.prepare.mkdir(mode=0o700)
+    shutil.move(snapshot.path, args.prepare / args.repo)
+    (args.prepare / "body.md").write_text(BODY.format(
+        repo=args.repo, old=old.ref, new=new.ref, marker=fleet_marker(args, new),
+        reference=args.change_reference), encoding="utf-8")
+    print("PREPARED", f"{new.config.owner}/{args.repo}", args.base, branch, snapshot.base_sha, commit.head_sha)
+
+
+def verify(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> Target:
+    snapshot, plan, branch = plan_pins(args, old, new, workspace)
     fleet.validate_existing_branch(snapshot, args.head, args.base_sha, plan, branch=branch)
     # The shared audit is advisory. Check the fetched commit, not the checked-out base.
     commit = subprocess.run(
@@ -105,8 +159,7 @@ def verify(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> Tar
     if not validate_text(body, kind="pull-request").valid:
         raise Blocked("invalid Change Evidence PR body")
     repo = f"{new.config.owner}/{args.repo}"
-    marker = f"- Fleet target `{repo}` `{args.base}` `{new.ref}` `{new.commit}`"
-    if body.count("- Fleet target ") != 1 or f"\n### Changes\n{marker}\n" not in body:
+    if body.count("- Fleet target ") != 1 or f"\n### Changes\n{fleet_marker(args, new)}\n" not in body:
         raise Blocked("PR body does not identify the verified fleet target")
     return Target(repo, args.base, args.base_sha, branch, args.head,
                   f"chore: 공용 워크플로를 {new.ref}로 갱신한다", body)
@@ -228,9 +281,14 @@ def wait_and_merge(target: Target, number: int, timeout: int) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("repo", "base", "base-sha", "head", "from-ref", "to-ref"):
+    for name in ("repo", "base", "from-ref", "to-ref"):
         parser.add_argument("--" + name, required=True)
-    parser.add_argument("--body-file", required=True, type=Path)
+    parser.add_argument("--base-sha")
+    parser.add_argument("--head")
+    parser.add_argument("--body-file", type=Path)
+    parser.add_argument("--prepare", type=Path, metavar="DIR",
+                        help="commit the update in a new DIR and draft its body, without writing to GitHub")
+    parser.add_argument("--change-reference", metavar="URL", help="issue or pull request for --prepare")
     parser.add_argument("--automation", type=Path, default=fleet.ROOT)
     parser.add_argument("--actionlint", type=Path)
     parser.add_argument("--pr", type=int)
@@ -239,7 +297,14 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     if args.confirm != (args.pr is not None) or (args.pr is not None and args.pr <= 0):
         parser.error("merge requires both a positive --pr and --confirm")
-    if not all(re.fullmatch("[a-f0-9]{40}", value) for value in (args.base_sha, args.head)):
+    if args.prepare:
+        if not args.change_reference or args.head or args.body_file or args.confirm:
+            parser.error("--prepare needs --change-reference and makes the head and the body itself")
+        if args.prepare.exists():
+            parser.error("--prepare needs a directory that does not exist yet")
+    elif args.change_reference or not (args.base_sha and args.head and args.body_file):
+        parser.error("the check needs --base-sha, --head and --body-file, and no --change-reference")
+    if not all(re.fullmatch("[a-f0-9]{40}", value) for value in (args.base_sha, args.head) if value):
         parser.error("expected full base and head SHAs")
     if not all(fleet.VERSION_REF.fullmatch(ref) for ref in (args.from_ref, args.to_ref)):
         parser.error("expected release tags")
@@ -251,6 +316,9 @@ def main(argv=None) -> int:
               tempfile.TemporaryDirectory() as directory):
             workspace = Path(directory)
             (workspace / fleet.WORKSPACE_MARKER).touch()
+            if args.prepare:
+                prepare(args, old, new, workspace)
+                return 0
             target = verify(args, old, new, workspace)
         print("ELIGIBLE", target.repo, target.base, target.branch, target.head, target.title)
         if args.confirm:
