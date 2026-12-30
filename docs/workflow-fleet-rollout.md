@@ -416,14 +416,16 @@ release with a new one.
 
 Run this from a clean automation checkout at the reviewed merge commit. Everything before the
 `git tag` line only reads. It stops when `origin` does not read from and push to the public address,
-when the checkout or public `main` is another commit, when the tag exists on `origin`, or when the
-commit does not satisfy the release contract.
+also when a Git setting such as `url.<base>.insteadOf` rewrites it, when the checkout or public `main`
+is another commit, when the tag exists on `origin`, or when the commit does not satisfy the release
+contract.
 
 ```bash
 export RELEASE='v<major>.<minor>'
 export MERGE_SHA='<40-character-merge-commit>'
 PUBLIC='https://github.com/jhw7500/automation'
-fetch="$(git config --local --get-all remote.origin.url)" && test "${fetch%.git}" = "$PUBLIC" &&
+stored="$(git config --local --get-all remote.origin.url)" && test "${stored%.git}" = "$PUBLIC" &&
+  fetch="$(git remote get-url --all origin)" && test "${fetch%.git}" = "$PUBLIC" &&
   push="$(git remote get-url --push --all origin)" && test "${push%.git}" = "$PUBLIC" &&
   test "$(git rev-parse HEAD)" = "$MERGE_SHA" &&
   test -z "$(git status --porcelain)" &&
@@ -435,15 +437,16 @@ fetch="$(git config --local --get-all remote.origin.url)" && test "${fetch%.git}
     --ref "$RELEASE" --expected-commit "$MERGE_SHA" --commit-only &&
   git -c user.name='Automation workflow release' -c user.email='noreply@github.com' \
     tag --annotate --no-sign --message "automation workflow release $RELEASE" "$RELEASE" "$MERGE_SHA" &&
-  git push origin "refs/tags/$RELEASE" &&
+  git push --no-follow-tags origin "refs/tags/$RELEASE:refs/tags/$RELEASE" &&
   python3 -m scripts.verify_workflow_release \
     --ref "$RELEASE" --expected-commit "$MERGE_SHA" --remote origin
 ```
 
-The push has no force option, so `origin` refuses it when another tag took the name in the
-meantime. If the push fails, read the tag on `origin` first. Only when it is absent, delete the
-local tag with `git tag --delete "$RELEASE"` and start again. If only the last command fails, the
-tag is already public: correct the cause and run that command again.
+The push has no force option and names its destination, so `origin` refuses it when another tag
+took the name in the meantime, also when `remote.origin.push` is set. If the push fails, read the
+tag on `origin` first. Only when it is absent, delete the local tag with
+`git tag --delete "$RELEASE"` and start again. If only the last command fails, the tag is already
+public: correct the cause and run that command again.
 
 ### Set the release and the workspace
 
@@ -458,8 +461,10 @@ export ACTIONLINT="$(command -v actionlint)"
 git -C "$AUTOMATION_RELEASE_ROOT" fetch origin tag "$RELEASE"
 ```
 
-Every command verifies the tag and the release files before it reads a consumer. Without `--ref`
-the tools use `automation_ref` from `scripts/workflow-config.json`.
+The plan, publish, pin-only and audit commands verify the tag and the release files before they read
+a consumer. The [review label](#review-labels) command does not read the tag: it uses the files of
+the checkout. Without `--ref` the plan, publish and audit commands use `automation_ref` from
+`scripts/workflow-config.json`.
 
 Do not place unrelated files or working repositories in `FLEET_WORKSPACE`.
 
@@ -756,8 +761,16 @@ new targets, config drift, template edits, mode changes or any other difference.
    merge parents after the write. On a mismatch, stop the rollout and audit the merge that
    already occurred before taking any recovery action. If a label or check changes after the
    last read, inspect the resulting merge and audit before proceeding.
-   A blocked or uncertain result requires inspection. Refresh a moved base,
-   re-plan and use ordinary review if the update no longer qualifies.
+   A blocked or uncertain result requires inspection. When the base moved
+   before the pull request was created, delete the rollout branch if it was
+   pushed and start again at step 1. Once the pull request exists, step 1
+   refuses the target and this command refuses the old base. Keep that pull
+   request with its `review:skip` label and finish it through
+   [Review, merge, and recovery](#review-merge-and-recovery) with a review by a
+   person or by the Codex App. Do not add `review:request` for a Claude review:
+   the update changes the Claude caller, so that run fails with
+   [`workflow_validation_mismatch`](workflows/contracts.md#claude-schema-3-failure-and-fallback-variants)
+   and reviews nothing.
 6. Run the full read-only audit and reconcile every configured branch before
    changing the central default. Keep the central default change under the
    normal central review policy.
