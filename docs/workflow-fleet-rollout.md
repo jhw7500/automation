@@ -6,14 +6,20 @@ a pull request. The rollout command never merges, reverts, forces, updates a def
 or writes an Actions secret or variable. Only `scripts.pin_only_rollout` merges, and only with
 `--pr` and `--confirm`; see [Pin-only consumer updates](#pin-only-consumer-updates).
 
-The release input is an immutable annotated automation tag. For `v1.40.1`, the local and
-remote tag objects must agree and resolve to one verified commit before any consumer is
-processed. Rendered callers pin that 40-character commit rather than the tag text.
+The release input is an immutable annotated automation tag. The local and remote tag objects
+must agree and resolve to one verified commit before any consumer is processed. Rendered
+callers pin that 40-character commit rather than the tag text.
 
-`v1.40.1` is the immutable tooling patch for the initial `v1.40` release. The `v1.40`
-tag remains unchanged, but its fleet publisher omitted the terminal newline required to
-make GitHub's commit object match the locally computed SHA. Do not publish consumer refs
-with the `v1.40` tool; use `v1.40.1` for plan, publish, and audit.
+Where to start for a release now:
+
+1. [Set the release and the workspace](#set-the-release-and-the-workspace), then run the
+   [plan](#1-read-only-plan).
+2. Update repositories that are already managed with
+   [Pin-only consumer updates](#pin-only-consumer-updates).
+3. Finish with the [audit](#4-read-only-audit).
+
+The sections marked as a record, and those named after `v1.76` or `v1.78.x`, describe releases
+that are complete. Their tag-publication scripts accept only the tags they name.
 
 ## Workflow PR rollout
 
@@ -37,10 +43,6 @@ bundle is materialized, so it cannot consult the render plan. Only proven absenc
 refuses. A probe that cannot be answered, and a token that exposes no OAuth scopes,
 leave the run on its ordinary failure path rather than blocking it, and a token whose
 scope is present may still be denied per repository.
-
-The historical `v1.40.1` release bundle uses schema v1 and is default-branch-only across
-its 19 configured repositories. Its commands below must not be used to claim schema-v2
-or multi-branch coverage.
 
 Automation release verification has a narrower boundary. It discovers a normal repository
 or linked worktree by reading the `.git` pointer and `commondir` itself, reads tag refs
@@ -68,7 +70,15 @@ CI pins and verifies actionlint itself, then runs its YAML schema and expression
 of optional host ShellCheck/Pyflakes installations; actionlint's own diagnostics remain
 fail-closed. The rollout validator uses the same actionlint boundary for managed callers.
 
-### Publish the `v1.40.1` patch tag
+### Publish the `v1.40.1` patch tag (record)
+
+This section records a completed publication. Do not run it for a release now: go to
+[Set the release and the workspace](#set-the-release-and-the-workspace).
+
+`v1.40.1` is the immutable tooling patch for the initial `v1.40` release. The `v1.40`
+tag remains unchanged, but its fleet publisher omitted the terminal newline required to
+make GitHub's commit object match the locally computed SHA. The `v1.40.1` release bundle uses
+schema v1 and is default-branch-only across its 19 configured repositories.
 
 After the patch PR is human-merged, publish `v1.40.1` from the new public `main`. The
 historical `v1.40` direct and peeled identities are fixed below and must remain unchanged.
@@ -394,10 +404,24 @@ done <<< "$REMOTE_TAGS"
   --expected-commit "$EXPECTED_MAIN")
 ```
 
-The original Task 9 block records the completed `v1.40` procedure. For this patch release,
-use the `v1.40.1` clone and verification block above instead. Every command below executes
-the released script from this non-shallow clone, passes the same directory as `--automation`,
-and uses only the marked `FLEET_WORKSPACE`.
+The original Task 9 block records the completed `v1.40` procedure. The block above replaced it
+for the `v1.40.1` patch release.
+
+### Set the release and the workspace
+
+The commands below run the tools of a clean, complete checkout of this repository's `main` and
+take the release from its tag. Replace the four values:
+
+```bash
+export RELEASE=v1.100                                  # a published tag
+export AUTOMATION_RELEASE_ROOT=/path/to/automation     # the checkout of main
+export FLEET_WORKSPACE=/path/to/new-fleet-directory    # must not exist yet
+export ACTIONLINT="$(command -v actionlint)"
+git -C "$AUTOMATION_RELEASE_ROOT" fetch origin tag "$RELEASE"
+```
+
+Every command verifies the tag and the release files before it reads a consumer. Without `--ref`
+the tools use `automation_ref` from `scripts/workflow-config.json`.
 
 Do not place unrelated files or working repositories in `FLEET_WORKSPACE`.
 
@@ -411,7 +435,7 @@ python3 "$AUTOMATION_RELEASE_ROOT/scripts/rollout_workflow_fleet.py" \
   --workspace "$FLEET_WORKSPACE" \
   --initialize-workspace \
   --mode plan \
-  --ref v1.40.1 \
+  --ref "$RELEASE" \
   --actionlint "$ACTIONLINT"
 ```
 
@@ -442,6 +466,9 @@ refetches and recomputes.
 
 ### 2. Publish independent PRs
 
+To move repositories that are already managed from one release to the next, use
+[Pin-only consumer updates](#pin-only-consumer-updates) instead of this command.
+
 Publish requires explicit repositories, confirmation, and a full URL for an existing
 `jhw7500` GitHub Issue or pull request that records the rollout change. Replace the
 placeholder below with the actual object URL. Before any publication mutation, the tool
@@ -455,16 +482,16 @@ python3 "$AUTOMATION_RELEASE_ROOT/scripts/rollout_workflow_fleet.py" \
   --automation "$AUTOMATION_RELEASE_ROOT" \
   --workspace "$FLEET_WORKSPACE" \
   --mode publish \
-  --ref v1.40.1 \
+  --ref "$RELEASE" \
   --change-reference 'https://github.com/jhw7500/automation/issues/<issue-number>' \
   --repo wlan-package \
   --confirm \
   --actionlint "$ACTIONLINT"
 ```
 
-For `v1.40.1`, the default target keeps the deterministic branch
-`automation/common-workflows-v1.40.1`. Publish computes exact blob, tree, and commit SHA-1
-identities locally with fixed author, committer, timestamp, and message fields. JSON sent
+The default target keeps the deterministic branch `automation/common-workflows-<ref>`, such as
+`automation/common-workflows-v1.40.1` for `v1.40.1`. Publish computes exact blob, tree, and
+commit SHA-1 identities locally with fixed author, committer, timestamp, and message fields. JSON sent
 through stdin creates those detached objects only at the literal GitHub Git Data API
 endpoints `repos/jhw7500/<catalog-repo>/git/blobs`, `trees`, and `commits`; the final
 `POST .../git/refs` atomically creates the exact non-default ref. Every response must match
@@ -506,14 +533,15 @@ and rerun the same command; exact branches and PRs are safely reused.
 
 Bootstrap is deliberately separate and accepts exactly one matching, bootstrap-allowed
 repository's default target. Its new config disables
-every common workflow:
+every common workflow. The repository in this example is from the first rollout and is no longer
+configured. Name one whose `bootstrap_allowed` is `true` in `scripts/workflow-config.json`:
 
 ```bash
 python3 "$AUTOMATION_RELEASE_ROOT/scripts/rollout_workflow_fleet.py" \
   --automation "$AUTOMATION_RELEASE_ROOT" \
   --workspace "$FLEET_WORKSPACE" \
   --mode publish \
-  --ref v1.40.1 \
+  --ref "$RELEASE" \
   --change-reference 'https://github.com/jhw7500/automation/issues/<issue-number>' \
   --repo cts-email-mcp-server \
   --bootstrap-repo cts-email-mcp-server \
@@ -523,7 +551,11 @@ python3 "$AUTOMATION_RELEASE_ROOT/scripts/rollout_workflow_fleet.py" \
 
 Enabling callers in a bootstrapped repository is a later, ordinary repository PR.
 
-### 3. Canary sequence
+### 3. Canary sequence of the first rollout (record)
+
+The first rollout used the order below. It is over, and `wlan-driver` and
+`cts-email-mcp-server` are no longer in `scripts/workflow-config.json`. For a release now, update
+one repository, confirm there that the changed workflow runs, and then update the others.
 
 Do not create the remaining fleet PRs until repository owners have reviewed, merged, and
 runtime-tested these three independent canaries in order:
@@ -560,7 +592,7 @@ Audit current content on every configured repository default after reviewed merg
 python3 "$AUTOMATION_RELEASE_ROOT/scripts/audit_workflow_fleet.py" \
   --automation "$AUTOMATION_RELEASE_ROOT" \
   --workspace "$FLEET_WORKSPACE" \
-  --ref v1.40.1
+  --ref "$RELEASE"
 ```
 
 Repeated `--repo NAME` arguments narrow the audit. Output identifies the repository default.
@@ -571,14 +603,13 @@ project-owned workflow differences. A mode-only drift is `drift`, appears in
 attestation cover the complete managed set: every required or selected optional/config
 file that is present has canonical bytes and mode/type, unselected optional and retired
 paths are absent, and no project-owned path is changed. During rollout, an unmerged
-repository legitimately remains `drift`. The historical fleet completion condition is
-`current=19`, `drift=0`, and `blocked=0`.
+repository legitimately remains `drift`. A rollout is complete when every configured target is
+current: `drift=0`, `blocked=0`, and `current` equal to `total` in the `SUMMARY` line.
 
 ## Post-merge multi-branch contract
 
-Use this section only with the first immutable automation release containing #76 after it
-is merged; no release tag is assigned here. That release carries schema v2. It treats the
-repository default as an implicit target and expands each profile's ordered
+Releases from `v1.52` carry configuration schema v2 (#76). It treats the repository default
+as an implicit target and expands each profile's ordered
 `additional_branches`. The current 17-repository configuration therefore has 18 targets:
 `wlan-driver-v2` expands to its discovered default plus `ported`; every other profile has
 only its default target.
@@ -586,7 +617,7 @@ only its default target.
 If the implicit default target cannot be cloned far enough to discover its remote name,
 its blocked result is labeled `default:unresolved`; the colon makes it invalid as a Git branch.
 
-For that post-merge release, `--repo wlan-driver-v2` plans, publishes, and audits both
+With schema v2, `--repo wlan-driver-v2` plans, publishes, and audits both
 targets without another flag. The default rollout head remains
 `automation/common-workflows-<ref>`; an additional target uses the full lower-case
 SHA-256 digest suffix of its resolved base branch. PR title/body, commit identity, reuse,

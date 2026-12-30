@@ -155,6 +155,33 @@ package has to be added to the `Dockerfile`, and the image built again on the se
 that is already waiting still takes one job in the old image, unless its service is restarted
 while idle.
 
+To apply a change of the runner, run again the install commands that concern the changed file:
+`docker build` for the `Dockerfile` and `require-private.sh`, `install` for `run-once.sh` and for
+the service file, and `systemctl --user daemon-reload` after the service file. This does not
+disturb a running job. The job keeps the version it started with, and the next one gets the new
+version. A runner that is already waiting has the old version until its service is restarted. A
+restart ends a running job, so check first that the runner is idle:
+
+```sh
+gh api repos/OWNER/REPO/actions/runners --jq '.runners[] | [.name, .status, .busy] | @tsv'
+systemctl --user restart review-runner@REPO
+```
+
+The first command must show `false` for `review-runner-REPO-…`. After the restart it shows a new
+name for that runner.
+
+To turn the runner off, first send new jobs elsewhere, then stop it while it is idle:
+
+```sh
+gh variable delete REVIEW_RUNNER --repo OWNER/REPO
+systemctl --user disable --now review-runner@REPO
+```
+
+Without the variable new jobs ask for `ubuntu-latest`, and fail to start where the account has no
+GitHub-hosted minutes. A job that was already waiting for the runner keeps waiting for it: let it
+finish before the second command, or cancel it. Stopping an idle runner also removes it from the
+repository's list of runners.
+
 The runner takes one job at a time, so these tests and the reviews wait for each other.
 
 While the runner is offline or busy, its jobs wait. GitHub ends a job that has waited for 24

@@ -2,8 +2,8 @@
 # This file centralizes the enable/disable state and settings for each workflow.
 #
 # Usage:
-#   - Set `enabled: false` to skip a workflow.
-#   - A workflow can be force-run via workflow_dispatch with `force_run=true`.
+#   - Set `enabled: false` to skip a workflow. To run it again, set `enabled: true`:
+#     no caller in this repository turns `force_run` on, and a label does not override the switch.
 
 workflows:
   # === CI/CD Workflows ===

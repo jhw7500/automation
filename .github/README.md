@@ -19,7 +19,7 @@ Triggers when `@claude` is mentioned in:
 - Pull request reviews
 
 **Required Secret:**
-- `CLAUDE_CODE_OAUTH_TOKEN` - OAuth token from https://claude.com/code/oauth
+- `CLAUDE_CODE_OAUTH_TOKEN` - the token that `claude setup-token` prints
 
 **Usage:**
 ```
@@ -28,8 +28,9 @@ Triggers when `@claude` is mentioned in:
 @claude Fix the bug described in this issue
 ```
 
-#### 2. `claude-code-review.yml` - Automatic PR Review
-Automatically reviews pull requests when opened or updated.
+#### 2. `claude-code-review.yml` - Managed PR Review
+Reviews a pull request when a review is requested. It is off by default; see
+[Requesting a managed review](#requesting-a-managed-review).
 
 **Required Secret:**
 - `CLAUDE_CODE_OAUTH_TOKEN`
@@ -43,8 +44,9 @@ Automatically reviews pull requests when opened or updated.
 
 ### Gemini Workflows
 
-#### 1. `gemini-auto-review.yml` - Automatic PR Review ⭐ NEW
-**Automatically reviews pull requests when opened or updated** (similar to Claude Code Review).
+#### 1. `gemini-auto-review.yml` - Managed PR Review
+Reviews a pull request when a review is requested, as Claude Code Review does. In this repository
+the workflow itself is off (`enabled: false` in `workflow-config.yml`, with the reason beside it).
 
 **Required Secret:**
 - `GEMINI_API_KEY` - API key from Google AI Studio
@@ -59,8 +61,6 @@ Automatically reviews pull requests when opened or updated.
 - Shares the existing three-request ceiling across primary retries and fallback
 - Bounds each provider call at 200 seconds, with a 7.5-minute process watchdog and 10-minute job ceiling
 
-**Triggers:** Automatically on PR opened or synchronized (new commits pushed)
-
 #### 2. `gemini-dispatch.yml` - Gemini Request Dispatcher
 Central dispatcher for routing Gemini-related requests (requires `@gemini-cli` mention).
 
@@ -73,16 +73,31 @@ Provides Gemini-powered code reviews on pull requests (called by dispatch).
 #### 5. `gemini-triage.yml` - Issue Triage
 Automatically triages and categorizes issues using Gemini.
 
-#### 6. `gemini-scheduled-triage.yml` - Scheduled Issue Analysis
-Runs periodic analysis of repository issues.
+#### 6. `gemini-scheduled-triage.yml` - Repository Issue Triage
+Triages the issues of the repository. Despite its name it has no schedule: the caller starts only
+from `workflow_dispatch`.
 
-**Required Secrets:**
+**Required Secret:**
 - `GEMINI_API_KEY` - API key from Google AI Studio
-- `GCP_PROJECT_ID` - Google Cloud Project ID (if using Vertex AI)
-- `GCP_LOCATION` - GCP region (e.g., `us-central1`)
 
-**Required Variables:**
-- Additional configuration may be required in workflow files
+A repository that writes with a GitHub App also needs the variable `APP_ID` and the secret
+`APP_PRIVATE_KEY`; see
+[Authentication contracts](../examples/baseline-workflows/README.md#authentication-contracts).
+
+### Requesting a managed review
+
+The Claude, Gemini and OpenCode reviews of a pull request are off by default. Opening or updating
+a pull request starts their workflows, but no model runs until one of these asks for it:
+
+- the `review:request` label on the pull request. It reviews the current commit, and each commit
+  pushed while the label stays;
+- `workflows.<name>.auto: true` or `review.auto: true` in the repository's
+  `.github/workflow-config.yml`. It reviews every pull request.
+
+A draft is not reviewed until it is marked ready. `enabled: false` wins over the label, and
+`review:skip` stops the reviews of one pull request. The exact order, the review budget and the
+separate Codex review are in
+[Review controls](../docs/workflows/contracts.md#review-controls-and-external-app-operation).
 
 ### Automatic Review Input
 
@@ -106,17 +121,17 @@ for exact modes, state transitions, unusual-path handling, and fail-closed behav
 
 ### 1. Claude Code Setup
 
-1. Go to https://claude.com/code/oauth
-2. Generate an OAuth token for your repository
+1. On your own computer run `claude setup-token`. It needs a Claude subscription.
+2. Copy the token that it prints
 3. Add the token as a repository secret:
    - Go to repository **Settings** → **Secrets and variables** → **Actions**
    - Click **New repository secret**
    - Name: `CLAUDE_CODE_OAUTH_TOKEN`
    - Value: (paste your token)
 
-### 2. Gemini Auto Review Setup (Recommended)
+### 2. Gemini Review Setup
 
-For automatic PR reviews with Gemini (similar to Claude):
+For PR reviews with Gemini:
 
 1. Get a Gemini API key:
    - Visit https://aistudio.google.com/app/apikey
@@ -128,29 +143,12 @@ For automatic PR reviews with Gemini (similar to Claude):
    - Name: `GEMINI_API_KEY`
    - Value: (paste your API key)
 
-3. That's it! The `gemini-auto-review.yml` workflow will now automatically review PRs.
+The other Gemini workflows use the same secret. Vertex AI is not supported.
 
-### 3. Advanced Gemini Setup (Optional)
+### 3. Verify Setup
 
-For advanced Gemini features (dispatch, triage, scheduled reviews):
-
-1. Get a Gemini API key (same as above)
-
-2. (Optional) Set up Google Cloud Project for Vertex AI:
-   - Create a GCP project at https://console.cloud.google.com
-   - Enable Vertex AI API
-   - Note your project ID and preferred region
-
-3. Add additional secrets to your repository:
-   - `GEMINI_API_KEY` - Your Gemini API key (required)
-   - `GCP_PROJECT_ID` - (if using Vertex AI)
-   - `GCP_LOCATION` - (if using Vertex AI, e.g., `us-central1`)
-
-### 4. Verify Setup
-
-After adding secrets, create a test PR or mention `@claude` in an issue to verify the workflows are working.
-
-**Note:** Both Claude and Gemini auto-review workflows will run automatically on new PRs once their respective secrets are configured.
+After adding secrets, add the `review:request` label to a test PR, or mention `@claude` in an
+issue. A new PR without the label is not reviewed.
 
 ## Workflow Permissions
 
@@ -176,13 +174,21 @@ To disable a workflow:
 3. Click the **⋯** menu
 4. Select **Disable workflow**
 
-Or delete/rename the workflow file in `.github/workflows/`.
+Or set `workflows.<name>.enabled: false` in `.github/workflow-config.yml`. A private repository
+where GitHub-hosted jobs do not start needs both; see
+[Turning a workflow off](../docs/workflows/contracts.md#turning-a-workflow-off-without-using-a-runner).
 
 ## Customization
 
+The fleet tools write the shared caller files of a consumer repository. Do not edit, rename or
+delete them there: the fleet audit reports the difference as `drift`. Change the caller in
+`examples/baseline-workflows/` or the shared workflow in `.github/workflows/` of this repository.
+Consumers get either change only with a new release; [`AGENTS.md`](../AGENTS.md) lists what has to
+change with it.
+
 ### Adjusting Claude Prompts
 
-Edit the `prompt` parameter in `claude-code-review.yml`:
+Edit the `prompt` parameter in this repository's `claude-code-review.yml`:
 
 ```yaml
 prompt: |
@@ -219,7 +225,7 @@ previous request ceiling.
 
 ### Filtering Claude Reviews by Author
 
-Uncomment and modify the `if` condition in `claude-code-review.yml`:
+Uncomment and modify the `if` condition in this repository's `claude-code-review.yml`:
 
 ```yaml
 if: |
@@ -229,7 +235,7 @@ if: |
 
 ### Adjusting Gemini Configuration
 
-Edit the respective `gemini-*.yml` files to modify:
+Edit the respective `gemini-*.yml` files of this repository to modify:
 - Trigger conditions
 - API endpoints
 - Analysis parameters
