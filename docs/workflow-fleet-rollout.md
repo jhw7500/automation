@@ -415,13 +415,17 @@ Publishing a tag needs its own approval. A tag is never moved or recreated: corr
 release with a new one.
 
 Run this from a clean automation checkout at the reviewed merge commit. Everything before the
-`git tag` line only reads. It stops when the checkout or public `main` is another commit, when the
-tag exists on `origin`, or when the commit does not satisfy the release contract.
+`git tag` line only reads. It stops when `origin` does not read from and push to the public address,
+when the checkout or public `main` is another commit, when the tag exists on `origin`, or when the
+commit does not satisfy the release contract.
 
 ```bash
 export RELEASE='v<major>.<minor>'
 export MERGE_SHA='<40-character-merge-commit>'
-test "$(git rev-parse HEAD)" = "$MERGE_SHA" &&
+PUBLIC='https://github.com/jhw7500/automation'
+fetch="$(git config --local --get-all remote.origin.url)" && test "${fetch%.git}" = "$PUBLIC" &&
+  push="$(git remote get-url --push --all origin)" && test "${push%.git}" = "$PUBLIC" &&
+  test "$(git rev-parse HEAD)" = "$MERGE_SHA" &&
   test -z "$(git status --porcelain)" &&
   main="$(git ls-remote origin refs/heads/main)" &&
   test "${main%%[[:space:]]*}" = "$MERGE_SHA" &&
@@ -438,7 +442,8 @@ test "$(git rev-parse HEAD)" = "$MERGE_SHA" &&
 
 The push has no force option, so `origin` refuses it when another tag took the name in the
 meantime. If the push fails, read the tag on `origin` first. Only when it is absent, delete the
-local tag with `git tag --delete "$RELEASE"` and start again.
+local tag with `git tag --delete "$RELEASE"` and start again. If only the last command fails, the
+tag is already public: correct the cause and run that command again.
 
 ### Set the release and the workspace
 
@@ -674,8 +679,8 @@ new targets, config drift, template edits, mode changes or any other difference.
 
 1. For each planned target prepare the commit and a draft of the PR body from
    the central checkout. The examples use Bash and expect the two tags to exist
-   locally and on origin. The reference is the issue or PR that records the
-   rollout change.
+   locally and on origin. The reference is the issue that records the rollout
+   change. A pull request URL is refused, because the PR body must name an issue.
 
    ```bash
    release=(--from-ref "$OLD_TAG" --to-ref "$NEW_TAG" --repo "$REPO" --base "$BASE")

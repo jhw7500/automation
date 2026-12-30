@@ -122,6 +122,11 @@ def fleet_marker(args, new: ReleaseBundle) -> str:
 
 def prepare(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> None:
     """Leave one clone with the rollout commit and a draft body. Nothing is written to GitHub."""
+    body = BODY.format(repo=args.repo, old=old.ref, new=new.ref, marker=fleet_marker(args, new),
+                       reference=args.change_reference)
+    # The commit message accepts a pull request as its reference. The body contract does not.
+    if not validate_text(body, kind="pull-request").valid:
+        raise Blocked("--change-reference must be an issue URL")
     fleet_git.verify_change_reference(args.change_reference)
     snapshot, plan, branch = plan_pins(args, old, new, workspace)
     if (fleet_git.remote_branch_sha(snapshot, branch) is not None
@@ -134,9 +139,7 @@ def prepare(args, old: ReleaseBundle, new: ReleaseBundle, workspace: Path) -> No
     fleet_git.run([*fleet.GIT_PREFIX, "reset", "--quiet"], cwd=snapshot.path)
     args.prepare.mkdir(mode=0o700)
     shutil.move(snapshot.path, args.prepare / args.repo)
-    (args.prepare / "body.md").write_text(BODY.format(
-        repo=args.repo, old=old.ref, new=new.ref, marker=fleet_marker(args, new),
-        reference=args.change_reference), encoding="utf-8")
+    (args.prepare / "body.md").write_text(body, encoding="utf-8")
     print("PREPARED", f"{new.config.owner}/{args.repo}", args.base, branch, snapshot.base_sha, commit.head_sha)
 
 
@@ -288,7 +291,7 @@ def main(argv=None) -> int:
     parser.add_argument("--body-file", type=Path)
     parser.add_argument("--prepare", type=Path, metavar="DIR",
                         help="commit the update in a new DIR and draft its body, without writing to GitHub")
-    parser.add_argument("--change-reference", metavar="URL", help="issue or pull request for --prepare")
+    parser.add_argument("--change-reference", metavar="URL", help="issue of the rollout, for --prepare")
     parser.add_argument("--automation", type=Path, default=fleet.ROOT)
     parser.add_argument("--actionlint", type=Path)
     parser.add_argument("--pr", type=int)

@@ -7,6 +7,7 @@ import pytest
 
 DOC = Path(__file__).resolve().parents[1] / "docs/workflow-fleet-rollout.md"
 TAG = "v9.1"
+PUBLIC = "https://github.com/jhw7500/automation"
 VERIFY = "-m scripts.verify_workflow_release --ref v9.1 --expected-commit"
 
 
@@ -32,7 +33,8 @@ def publish(tmp_path):
     def run(sha=None, rc="0"):
         script = block.replace("v<major>.<minor>", TAG)
         script = script.replace("<40-character-merge-commit>", sha or git(checkout, "rev-parse", "HEAD"))
-        assert "<" not in script
+        assert "<" not in script and script.count(PUBLIC) == 1
+        script = script.replace(PUBLIC, str(origin).removesuffix(".git"))
         done = subprocess.run(["bash", "-c", script], cwd=checkout, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "VERIFY_RC": rc})
         calls = tmp_path / "calls"
@@ -49,11 +51,19 @@ def test_the_recipe_publishes_one_annotated_tag_and_verifies_it_twice(publish):
     assert git(origin, "rev-parse", f"{TAG}^{{commit}}") == sha
 
 
-@pytest.mark.parametrize("problem", ["other checkout", "dirty checkout", "main moved", "tag exists", "bad release"])
-def test_the_recipe_stops_before_it_writes(publish, problem):
+@pytest.mark.parametrize("problem", ["other origin", "other push address", "other checkout", "dirty checkout",
+                                     "main moved", "tag exists", "bad release"])
+def test_the_recipe_stops_before_it_writes(publish, tmp_path, problem):
     run, origin, checkout = publish
     sha, rc = git(checkout, "rev-parse", "HEAD"), "0"
-    if problem == "other checkout":
+    if problem in ("other origin", "other push address"):
+        # Only one of the two addresses is wrong, so each check must stop on its own.
+        git(tmp_path, "clone", "-q", "--bare", str(origin), str(tmp_path / "other.git"))
+        wrong, right = str(tmp_path / "other.git"), str(origin)
+        fetch, push = (wrong, right) if problem == "other origin" else (right, wrong)
+        git(checkout, "remote", "set-url", "origin", fetch)
+        git(checkout, "remote", "set-url", "--push", "origin", push)
+    elif problem == "other checkout":
         git(checkout, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "local")
     elif problem == "dirty checkout":
         (checkout / "new").touch()

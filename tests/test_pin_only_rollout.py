@@ -424,6 +424,7 @@ def test_a_prepared_update_passes_the_check_once_it_is_pushed(consumer, tmp_path
     ("moved base", "base moved"),
     ("pushed branch", "already has a branch or a pull request"),
     ("closed pull request", "already has a branch or a pull request"),
+    ("pull request as reference", "--change-reference must be an issue URL"),
 ])
 def test_an_update_that_cannot_be_prepared_leaves_nothing_behind(consumer, tmp_path, capsys, failure, message):
     flags = []
@@ -435,6 +436,8 @@ def test_an_update_that_cannot_be_prepared_leaves_nothing_behind(consumer, tmp_p
         flags = ["--base-sha", BASE]
     elif failure == "pushed branch":
         git(consumer.origin, "branch", pin.fleet.rollout_branch(NEW.ref, "ported", "main"), "ported")
+    elif failure == "pull request as reference":
+        flags = ["--change-reference", "https://github.com/jhw7500/automation/pull/306"]
     else:
         consumer.history = (object(),)
     target = tmp_path / "work"
