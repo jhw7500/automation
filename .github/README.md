@@ -225,12 +225,15 @@ previous request ceiling.
 
 ### Filtering Claude Reviews by Author
 
-Uncomment and modify the `if` condition in this repository's `claude-code-review.yml`:
+The `claude-review` job in this repository's `claude-code-review.yml` already has an `if` that checks
+the workflow switch and the review policy. Keep both checks and add the author condition with `&&`:
 
 ```yaml
 if: |
-  github.event.pull_request.user.login == 'external-contributor' ||
-  github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
+  needs.check-enabled.outputs.enabled == 'true' &&
+  needs.check-enabled.outputs.policy_run == 'true' &&
+  (github.event.pull_request.user.login == 'external-contributor' ||
+   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR')
 ```
 
 ### Adjusting Gemini Configuration

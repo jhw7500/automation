@@ -51,8 +51,17 @@ def test_the_recipe_publishes_one_annotated_tag_and_verifies_it_twice(publish):
     assert git(origin, "rev-parse", f"{TAG}^{{commit}}") == sha
 
 
-@pytest.mark.parametrize("problem", ["other origin", "other push address", "other checkout", "dirty checkout",
-                                     "main moved", "tag exists", "bad release"])
+def test_the_push_carries_no_other_local_tag(publish):
+    run, origin, checkout = publish
+    git(checkout, "config", "push.followTags", "true")
+    git(checkout, "tag", "--annotate", "--no-sign", "-m", "left over", "v9.0")
+    assert run()[0] == 0
+    assert git(origin, "tag") == TAG
+
+
+@pytest.mark.parametrize("problem", ["other origin", "other push address", "rewritten fetch address",
+                                     "short stored address", "other checkout", "dirty checkout", "main moved",
+                                     "tag exists", "bad release"])
 def test_the_recipe_stops_before_it_writes(publish, tmp_path, problem):
     run, origin, checkout = publish
     sha, rc = git(checkout, "rev-parse", "HEAD"), "0"
@@ -63,6 +72,15 @@ def test_the_recipe_stops_before_it_writes(publish, tmp_path, problem):
         fetch, push = (wrong, right) if problem == "other origin" else (right, wrong)
         git(checkout, "remote", "set-url", "origin", fetch)
         git(checkout, "remote", "set-url", "--push", "origin", push)
+    elif problem == "rewritten fetch address":
+        # The stored address stays right, and only reads go to the copy.
+        git(tmp_path, "clone", "-q", "--bare", str(origin), str(tmp_path / "other.git"))
+        git(checkout, "config", f"url.{tmp_path}/other.git.insteadOf", str(origin))
+        git(checkout, "config", f"url.{origin}.pushInsteadOf", str(origin))
+    elif problem == "short stored address":
+        # Git reads and pushes the right place, but the last verification accepts only the stored public address.
+        git(checkout, "config", f"url.{origin}.insteadOf", "short:origin")
+        git(checkout, "remote", "set-url", "origin", "short:origin")
     elif problem == "other checkout":
         git(checkout, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "local")
     elif problem == "dirty checkout":
