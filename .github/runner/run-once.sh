@@ -53,10 +53,13 @@ cleanup() {
 trap cleanup EXIT
 
 # The job shares this container's network but not its right to change the rules. They let out
-# only name lookups to one server and HTTPS to addresses outside the local network. A list of
+# only name lookups to two servers and HTTPS to addresses outside the local network. A list of
 # refused addresses is not enough: the server also answers broadcast and multicast.
 # If the rules cannot be loaded, nothing is started.
-docker run -d --name "$NET" "${LIMITS[@]}" --cap-add NET_ADMIN --user root --dns 1.1.1.1 \
+# Two companies run the name servers: when the first does not answer, the second is asked after
+# one second. Give a server here and in the rules, or its lookups are refused.
+docker run -d --name "$NET" "${LIMITS[@]}" --cap-add NET_ADMIN --user root \
+	--dns 1.1.1.1 --dns 8.8.8.8 --dns-option timeout:1 \
 	--sysctl net.ipv6.conf.all.disable_ipv6=1 --entrypoint sleep review-runner infinity >/dev/null
 docker exec -i "$NET" iptables-restore <<'EOF'
 *filter
@@ -64,6 +67,8 @@ docker exec -i "$NET" iptables-restore <<'EOF'
 -A OUTPUT -o lo -j ACCEPT
 -A OUTPUT -d 1.1.1.1 -p udp --dport 53 -j ACCEPT
 -A OUTPUT -d 1.1.1.1 -p tcp --dport 53 -j ACCEPT
+-A OUTPUT -d 8.8.8.8 -p udp --dport 53 -j ACCEPT
+-A OUTPUT -d 8.8.8.8 -p tcp --dport 53 -j ACCEPT
 -A OUTPUT -d 10.0.0.0/8 -j REJECT
 -A OUTPUT -d 100.64.0.0/10 -j REJECT
 -A OUTPUT -d 169.254.0.0/16 -j REJECT
