@@ -27,6 +27,8 @@ NETWORK_RULES = """\
 -A OUTPUT -o lo -j ACCEPT
 -A OUTPUT -d 1.1.1.1 -p udp --dport 53 -j ACCEPT
 -A OUTPUT -d 1.1.1.1 -p tcp --dport 53 -j ACCEPT
+-A OUTPUT -d 8.8.8.8 -p udp --dport 53 -j ACCEPT
+-A OUTPUT -d 8.8.8.8 -p tcp --dport 53 -j ACCEPT
 -A OUTPUT -d 10.0.0.0/8 -j REJECT
 -A OUTPUT -d 100.64.0.0/10 -j REJECT
 -A OUTPUT -d 169.254.0.0/16 -j REJECT
@@ -143,7 +145,8 @@ def test_a_private_repository_gets_one_isolated_job(run_once, tmp_path):
     network = (
         "docker [run] [-d] [--name] [review-net-service]"
         " [--cap-drop] [ALL] [--security-opt] [no-new-privileges]"
-        " [--cap-add] [NET_ADMIN] [--user] [root] [--dns] [1.1.1.1]"
+        " [--cap-add] [NET_ADMIN] [--user] [root]"
+        " [--dns] [1.1.1.1] [--dns] [8.8.8.8] [--dns-option] [timeout:1]"
         " [--sysctl] [net.ipv6.conf.all.disable_ipv6=1]"
         " [--entrypoint] [sleep] [review-runner] [infinity]"
     )
