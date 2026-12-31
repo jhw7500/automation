@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import replace
+import errno
 import json
 from pathlib import Path
 from unittest import mock
@@ -408,7 +409,7 @@ def test_target_clone_failure_blocks_only_the_exact_target_and_stays_in_totals(
     assert rc == 1
     output = capsys.readouterr().out
     assert "CURRENT wlan-driver-v2[main]: managed content matches" in output
-    assert "BLOCKED wlan-driver-v2[ported]: repository audit failed" in output
+    assert "BLOCKED wlan-driver-v2[ported]: repository audit failed: ported fetch unavailable\n" in output
     assert "total=2 current=1 drift=0 blocked=1" in output
 
 
@@ -464,7 +465,7 @@ def test_unresolved_implicit_default_has_a_label_distinct_from_a_valid_branch_na
 
     assert rc == 1
     output = capsys.readouterr().out
-    assert "BLOCKED gstApp[default:unresolved]: repository audit failed" in output
+    assert "BLOCKED gstApp[default:unresolved]: repository audit failed: default metadata unavailable\n" in output
     assert "CURRENT gstApp[<default-unresolved>]: managed content matches" in output
     assert "total=2 current=1 drift=0 blocked=1" in output
 
@@ -518,8 +519,63 @@ def test_target_refetch_failure_blocks_only_ported_and_keeps_main_visible(
     assert cloned == ["main", "ported"]
     output = capsys.readouterr().out
     assert "CURRENT wlan-driver-v2[main]: managed content matches" in output
-    assert "BLOCKED wlan-driver-v2[ported]: repository audit failed" in output
+    assert "BLOCKED wlan-driver-v2[ported]: repository audit failed: ported refetch unavailable\n" in output
     assert "total=2 current=1 drift=0 blocked=1" in output
+
+
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (PermissionError(errno.EACCES, "Permission denied", "/private/clone"), "Permission denied"),
+        (OSError(errno.ENOSPC, "/private/clone is full"), "No space left on device"),
+        (OSError("/private/clone is unusable"), "OSError"),
+        (OSError("private", "text"), "OSError"),
+        (KeyError("private-name"), "KeyError"),
+        (ValueError("private file content"), "ValueError"),
+    ],
+)
+def test_local_failure_shows_its_kind_without_paths_or_content(
+    tmp_path: Path, bundle: ReleaseBundle, capsys, error: Exception, reason: str
+) -> None:
+    """Catch a local failure that hides its kind or prints text the audit did not write."""
+
+    workspace = marked_workspace(tmp_path)
+
+    def clone(_owner: str, repo: str, root: Path, branch: str | None) -> RepositorySnapshot:
+        path = root / repo
+        path.mkdir()
+        return RepositorySnapshot(
+            path, "main", BASE, frozenset(ALL_SECRETS), frozenset(ALL_VARIABLES), branch or "main",
+            label_names=ALL_LABELS,
+        )
+
+    def classify(path, *_args, **kwargs):
+        if path.name == "gstApp":
+            raise error
+        return AuditResult(path.name, kwargs["base_branch"], "current", "managed content matches", ())
+
+    with (
+        mock.patch.object(
+            audit, "materialize_release_bundle", side_effect=lambda *_a, **_k: nullcontext(bundle)
+        ),
+        mock.patch.object(audit.fleet_git, "clone_branch", side_effect=clone),
+        mock.patch.object(audit.fleet_git, "refetch_branch", return_value=BASE),
+        mock.patch.object(audit, "audit_repository", side_effect=classify),
+        mock.patch.object(audit, "git", return_value=""),
+    ):
+        rc = audit.main(
+            [
+                "--automation", str(ROOT), "--workspace", str(workspace), "--ref", "v1.40",
+                "--repo", "gstApp", "--repo", "redmine",
+            ]
+        )
+
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert f"BLOCKED gstApp[main]: local audit failed: {reason}\n" in captured.out
+    assert "CURRENT redmine[main]: managed content matches\n" in captured.out
+    assert "total=2 current=1 drift=0 blocked=1" in captured.out
+    assert "private" not in captured.out + captured.err
 
 
 @pytest.mark.parametrize(

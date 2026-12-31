@@ -234,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
                                 resolution,
                             )
                         )
-                    except (FleetGitError, RolloutError):
+                    except (FleetGitError, RolloutError) as exc:
                         target_outcomes.append(
                             (
                                 target_branch,
@@ -242,13 +242,16 @@ def main(argv: list[str] | None = None) -> int:
                                     repo,
                                     selected_base,
                                     "blocked",
-                                    "repository audit failed",
+                                    f"repository audit failed: {exc}",
                                     (),
                                 ),
                                 resolution,
                             )
                         )
-                    except (OSError, KeyError, ValueError):
+                    except (OSError, KeyError, ValueError) as exc:
+                        # 이 예외들의 문장에는 경로나 파일 내용이 들어갈 수 있어 종류만 보여 준다.
+                        errno = getattr(exc, "errno", None)
+                        reason = os.strerror(errno) if isinstance(errno, int) else type(exc).__name__
                         target_outcomes.append(
                             (
                                 target_branch,
@@ -256,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
                                     repo,
                                     selected_base,
                                     "blocked",
-                                    "local audit failed",
+                                    f"local audit failed: {reason}",
                                     (),
                                 ),
                                 resolution,

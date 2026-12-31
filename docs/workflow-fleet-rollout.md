@@ -649,6 +649,12 @@ paths are absent, and no project-owned path is changed. During rollout, an unmer
 repository legitimately remains `drift`. A rollout is complete when every configured target is
 current: `drift=0`, `blocked=0`, and `current` equal to `total` in the `SUMMARY` line.
 
+A target the audit could not read is `blocked` with the reason at the end of its line. After
+`repository audit failed:`, `command failed (gh, rc=N)` means GitHub refused or failed a read of the
+repository or of its secret, variable or label names, and `command failed (git, rc=N)` means a
+clone, fetch or checkout failed. The tool withholds the command's own output, so repeat that read by
+hand to see it. After `local audit failed:` comes the kind of error on this machine, without its path.
+
 ## Post-merge multi-branch contract
 
 Releases from `v1.52` carry configuration schema v2 (#76). It treats the repository default
