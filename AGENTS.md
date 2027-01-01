@@ -50,6 +50,14 @@ python3 scripts/validate_change_evidence.py --kind issue --expected-version v1 -
 python3 scripts/review_scorecard.py --since 2026-12-08 --json <path>
 ```
 
+- 저장소를 비공개로 바꾸거나 공개로 되돌리기 — 실행기가 있는 서버에서 실행한다. `check`는 읽기만 하고, 나머지는
+  `--confirm`이 없으면 계획만 보여 준다. 공개 설정은 사용자가 그 저장소를 지정해 요청한 경우에만 바꾼다. 절차는
+  `docs/workflows/contracts.md` 「Making a repository private or public again」:
+
+```bash
+python3 scripts/switch_repository_visibility.py check <name>
+```
+
 - 릴리스 검증 — 태그와 기대 커밋이 일치하는지 본다 (루트에서 모듈로 실행):
 
 ```bash
