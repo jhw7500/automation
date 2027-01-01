@@ -205,11 +205,11 @@ python3 scripts/switch_repository_visibility.py private NAME
 python3 scripts/switch_repository_visibility.py public NAME
 ```
 
-`check` only reads. It shows where the jobs of each workflow run while the repository is private
-and what is missing for its present visibility, as `TODO` lines. `private` and `public` print their
-plan and change nothing until `--confirm OWNER/NAME` is added. Everyone can read the code, its
-history, the issues and the logs of past runs of a public repository, so an agent adds `--confirm`
-to `public` only after the user named that repository for it.
+`check` only reads. It shows where each job runs while the repository is private and what is
+missing for its present visibility, as `TODO` lines. `private` and `public` print their plan and
+change nothing until `--confirm OWNER/NAME` is added. Everyone can read the code, its history, the
+issues and the logs of past runs of a public repository, so an agent adds `--confirm` to `public`
+only after the user named that repository for it.
 
 - `private` sets `REVIEW_RUNNER`, turns off the Gemini and OpenCode callers that start by
   themselves, makes the repository private, and starts the services until their runners are online.
@@ -217,18 +217,38 @@ to `public` only after the user named that repository for it.
   open.
 - `public` deletes the variables, stops the services, and makes the repository public after no
   runner was registered for a minute. It watches for another minute and makes the repository
-  private again when a runner appears. The callers that are off stay off, and it prints how to turn
-  them on.
+  private again when a runner appears, or when it is interrupted. The callers that are off stay
+  off, and it prints how to turn them on.
+
+`private` can wait two minutes for the runners, and `public` takes longer than that, so give both a
+time limit of ten minutes. A `public` that was killed (`SIGKILL`) cannot undo anything: repeat it,
+and it watches the public repository again. When it then finds a runner, it says that the
+repository is public and how to make it private at once.
 
 A step that is already done is left out, so the same command continues a run that stopped. The
-exit code is 0 when nothing is left to do, 1 for a `TODO` or a `BLOCKED` line, and 2 when a fact
-could not be read or a step failed.
+exit codes are:
+
+- 0: nothing is left to do, or `private` or `public` only printed its plan. That plan can still
+  hold steps, so use `check` to see whether a switch is complete.
+- 1: a `TODO` or a `BLOCKED` line. A blocked command changed nothing.
+- 2: a fact could not be read, or a step failed. This includes a `systemctl --user` that does not
+  answer, as in a shell without `XDG_RUNTIME_DIR`.
 
 A repository with a runner of its own selects it with another variable in the same condition, such
 as `CI_RUNNER`. Give that runner's label and its user service the same name: the value `NAME-ci`
-stands for `NAME-ci.service`. Install the service and set the variable before the switch. Jobs on
-GitHub-hosted runners are not moved: a `NOTE` names them, because they use the account's minutes
-while the repository is private. The command reads the workflows of the default branch only.
+stands for `NAME-ci.service`. Write `runner for NAME` with the repository's name in the
+`Description=` of the service, as `review-runner@.service` does. `public` finds the service by it
+when the variable is gone, its workflow is off and the runner is between two jobs. Install the
+service and set the variable before the switch.
+
+`public` stops before any change when it cannot tell every service: a variable is not set, a
+service is not on this server or does not name the repository, or a workflow does not say where
+its jobs run, as one that is not on the default branch. Look for the service it asks about. Only
+when there is none, add `--no-other-service`.
+
+Jobs on GitHub-hosted runners are not moved: a `NOTE` names them, because they use the account's
+minutes while the repository is private. The command reads the workflows of the default branch
+only.
 
 ## OpenCode original-attempt finalization recovery (v1.76)
 

@@ -10,10 +10,13 @@ is continued by the same command. Nothing here makes a repository public to undo
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -29,7 +32,7 @@ from scripts.workflow_fleet_git import OWNER  # noqa: E402
 
 REVIEW_VARIABLE = "REVIEW_RUNNER"
 # These callers start on every pull request or comment, and have no job for the own runner.
-REVIEWERS_TO_TURN_OFF = re.compile(r"(?:gemini|opencode)[a-z-]*\.ya?ml")
+REVIEWERS_TO_TURN_OFF = re.compile(r"(?:_self-)?(?:gemini|opencode)[a-z-]*\.ya?ml")
 UNFINISHED = ("queued", "in_progress", "waiting", "pending", "requested")
 POLL_SECONDS = 5
 # A service registers its next runner up to about 30 seconds after a job, so one reading of an
@@ -44,6 +47,9 @@ _OWN_RUNNER = re.compile(
 )
 _HOSTED = re.compile(r"(?:ubuntu|windows|macos)-[A-Za-z0-9.-]+")
 _CALL = re.compile(r"([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(\.github/workflows/[^/@]+)@(.+)")
+_UNIT_FACTS = ("Id", "Names", "Description", "LoadState", "ActiveState", "UnitFileState")
+
+Place = tuple[str, str]
 
 
 class SwitchError(RuntimeError):
@@ -60,12 +66,16 @@ class UnclearWorkflow(SwitchError):
 
 @dataclass(frozen=True)
 class Workflow:
-    """One workflow file, the events that start it, and where its jobs run while private."""
+    """One workflow file, the events that start it, and where each job runs while private."""
 
     file: str
     active: bool
     events: tuple[str, ...]
-    places: frozenset[tuple[str, str]]
+    jobs: tuple[tuple[str, frozenset[Place]], ...]
+
+    @property
+    def places(self) -> frozenset[Place]:
+        return frozenset().union(*(places for _, places in self.jobs))
 
     def runs(self, kind: str) -> bool:
         return any(place == kind for place, _ in self.places)
@@ -84,6 +94,20 @@ class Service:
     variable: str
     label: str
     unit: str
+
+
+@dataclass(frozen=True)
+class Unit:
+    """A user service as systemd reports it."""
+
+    description: str
+    installed: bool
+    up: bool
+    enabled: bool
+
+    @property
+    def on(self) -> bool:
+        return self.up or self.enabled
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -113,12 +137,16 @@ class Repository:
     def __init__(self, name: str) -> None:
         self.name = name
         self.slug = f"{OWNER}/{name}"
-        self._places: dict[tuple[str, str, str], frozenset[tuple[str, str]]] = {}
+        self._shared: dict[tuple[str, str, str], frozenset[Place]] = {}
 
     def about(self) -> dict:
         data = _json("api", f"repos/{self.slug}")
         if not isinstance(data, dict) or not isinstance(data.get("private"), bool):
             raise SwitchError(f"{self.slug}: GitHub did not say whether it is private")
+        if data.get("full_name") != self.slug:
+            # The names of the services and runners come from this name, so an old one or another
+            # spelling finds none of them.
+            raise SwitchError(f"GitHub calls {self.slug} {data.get('full_name')!r}: use that name")
         return data
 
     def _list(self, path: str, key: str | None = None) -> list[dict]:
@@ -170,15 +198,18 @@ class Repository:
             path, active = item["path"], item["state"] == "active"
             file = path.rsplit("/", 1)[-1]
             if not path.startswith(".github/workflows/"):
-                found.append(Workflow(file, active, ("GitHub",), frozenset({("unknown", path)})))
+                found.append(Workflow(file, active, ("GitHub",), _unclear(path)))
                 continue
-            events = ("unknown",)
             try:
-                events = _events(self._document(self.slug, "", path))
-                places = self._job_places(self.slug, "", path)
+                document = self._document(self.slug, "", path)
             except UnclearWorkflow as exc:
-                places = frozenset({("unknown", str(exc))})
-            found.append(Workflow(file, active, events, places))
+                found.append(Workflow(file, active, ("unknown",), _unclear(str(exc))))
+                continue
+            jobs = tuple(
+                (str(name), self._places_of(self.slug, "", job))
+                for name, job in document["jobs"].items()
+            )
+            found.append(Workflow(file, active, _events(document), jobs))
         return sorted(found, key=lambda workflow: workflow.file)
 
     def _document(self, slug: str, ref: str, path: str) -> dict:
@@ -196,28 +227,36 @@ class Repository:
             raise UnclearWorkflow(f"{place} has no jobs")
         return document
 
-    def _job_places(
-        self, slug: str, ref: str, path: str, depth: int = 0
-    ) -> frozenset[tuple[str, str]]:
-        """Follow shared workflows at the pin of their caller, as GitHub does."""
-        key = (slug, ref, path)
-        if key not in self._places:
-            places: set[tuple[str, str]] = set()
-            for job in self._document(slug, ref, path)["jobs"].values():
-                uses = job.get("uses") if isinstance(job, dict) else None
-                call = _CALL.fullmatch(uses) if isinstance(uses, str) else None
-                if depth > 9:
-                    places.add(("unknown", "too many nested workflows"))
-                elif isinstance(uses, str) and uses.startswith(("./", "$/")):
-                    places |= self._job_places(slug, ref, uses[2:], depth + 1)
-                elif call:
-                    places |= self._job_places(call[1], call[3], call[2], depth + 1)
-                elif uses is not None:
-                    places.add(("unknown", str(uses)))
-                else:
-                    places.add(place_of(job.get("runs-on") if isinstance(job, dict) else None))
-            self._places[key] = frozenset(places)
-        return self._places[key]
+    def _places_of(self, slug: str, ref: str, job: object, depth: int = 0) -> frozenset[Place]:
+        """Where one job runs, through shared workflows at the pin of their caller, as in GitHub.
+
+        A call that cannot be followed is unknown by itself and hides no other job.
+        """
+        uses = job.get("uses") if isinstance(job, dict) else None
+        if uses is None:
+            return frozenset({place_of(job.get("runs-on") if isinstance(job, dict) else None)})
+        call = _CALL.fullmatch(uses) if isinstance(uses, str) else None
+        if isinstance(uses, str) and uses.startswith(("./", "$/")):
+            target = (slug, ref, uses[2:])
+        elif call:
+            target = (call[1], call[3], call[2])
+        else:
+            return frozenset({("unknown", str(uses))})
+        if depth > 9:
+            return frozenset({("unknown", "too many nested workflows")})
+        if target not in self._shared:
+            try:
+                jobs = self._document(*target)["jobs"].values()
+                self._shared[target] = frozenset().union(
+                    *(self._places_of(target[0], target[1], inner, depth + 1) for inner in jobs)
+                )
+            except UnclearWorkflow as exc:
+                self._shared[target] = frozenset({("unknown", str(exc))})
+        return self._shared[target]
+
+
+def _unclear(reason: str) -> tuple[tuple[str, frozenset[Place]], ...]:
+    return (("every job", frozenset({("unknown", reason)})),)
 
 
 def _events(document: dict) -> tuple[str, ...]:
@@ -240,52 +279,131 @@ def place_of(runs_on: object) -> tuple[str, str]:
     return ("hosted" if any(_HOSTED.fullmatch(label) for label in labels) else "label"), text
 
 
+def _review_unit(name: str) -> str:
+    return f"review-runner@{name}.service"
+
+
 def services_of(
     name: str, workflows: list[Workflow], variables: dict[str, str]
-) -> tuple[list[Service], list[str]]:
-    """The services that the workflows need, and why one of them cannot be told."""
-    services, problems = [], []
+) -> tuple[list[Service], dict[str, str]]:
+    """The services that the workflows name, and why the service of a variable cannot be told."""
+    services, problems = [], {}
     needed = {
-        detail for workflow in workflows if workflow.active
-        for place, detail in workflow.places if place == "variable"
+        detail for workflow in workflows for place, detail in workflow.places if place == "variable"
     }
     for variable in sorted(needed):
         value = variables.get(variable)
         if variable == REVIEW_VARIABLE:
             label = f"review-runner-{name}"
             if value not in (None, label):
-                problems.append(f"{variable} is {value!r}, and this command knows only {label!r}")
-            services.append(Service(variable, label, f"review-runner@{name}.service"))
+                problems[variable] = (
+                    f"{variable} is {value!r}, and this command knows only {label!r}"
+                )
+            services.append(Service(variable, label, _review_unit(name)))
         elif value is None:
-            problems.append(
+            problems[variable] = (
                 f"{variable} is not set: set it to the label of the repository's own runner, "
                 "whose service has the same name"
             )
         elif not _NAME.fullmatch(value):
-            problems.append(f"{variable} is {value!r}, which cannot be the name of a service")
+            problems[variable] = f"{variable} is {value!r}, which cannot be the name of a service"
         else:
             services.append(Service(variable, value, f"{value}.service"))
     return services, problems
 
 
-def _up(unit: str) -> bool:
-    """Between two jobs the service waits for its restart, which systemd calls activating."""
-    state = _run(["systemctl", "--user", "is-active", unit]).stdout.strip()
-    return state in ("active", "activating")
-
-
-def _enabled(unit: str) -> bool:
-    return _run(["systemctl", "--user", "is-enabled", unit]).stdout.strip() == "enabled"
-
-
-def _installed(unit: str) -> bool:
-    return _run(["systemctl", "--user", "cat", unit]).returncode == 0
-
-
-def _systemctl(*args: str) -> None:
+def _systemctl(*args: str) -> str:
     result = _run(["systemctl", "--user", *args])
     if result.returncode != 0:
-        raise SwitchError(f"systemctl --user {' '.join(args)}: {result.stderr.strip()}")
+        raise SwitchError(f"systemctl --user {' '.join(args[:3])}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def _units(names: Iterable[str]) -> dict[str, Unit]:
+    """Read the state of services. A missing answer is an error and never means that one is off."""
+    names = sorted(set(names))
+    if not names:
+        return {}
+    answer = _systemctl("show", f"--property={','.join(_UNIT_FACTS)}", "--", *names)
+    units = {}
+    for name, block in zip(names, answer.strip("\n").split("\n\n")):
+        facts = dict(line.partition("=")[::2] for line in block.splitlines())
+        # Names holds the aliases too, but puts a name with a backslash in quotes.
+        if name not in (facts.get("Id"), *facts.get("Names", "").split()) or not (
+            facts.get("LoadState") and facts.get("ActiveState") and "UnitFileState" in facts
+        ):
+            break
+        units[name] = Unit(
+            facts.get("Description", ""),
+            facts["LoadState"] != "not-found",
+            # Between two jobs the service waits for its restart, which systemd calls activating.
+            facts["ActiveState"] not in ("inactive", "failed"),
+            facts["UnitFileState"].startswith("enabled"),
+        )
+    if len(units) != len(names):
+        raise SwitchError("systemctl --user show did not report the state of every service")
+    return units
+
+
+def _described(name: str) -> dict[str, Unit]:
+    """The services on this server whose description says `runner for NAME`.
+
+    They are found also when the variable is deleted, its workflow is off and no runner is listed.
+    """
+    listed = (
+        _systemctl("list-unit-files", "--type=service", "--no-legend", "--plain")
+        + _systemctl("list-units", "--all", "--type=service", "--no-legend", "--plain")
+    )
+    names = re.findall(r"^\W*?(\S+\.service)(?=\s|$)", listed, re.M)
+    says = re.compile(
+        rf"\brunner for (?:{re.escape(OWNER)}/)?{re.escape(name)}"
+        r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])",
+        re.I,
+    )
+    units = _units(name for name in names if not name.endswith("@.service"))
+    return {name: unit for name, unit in units.items() if says.search(unit.description)}
+
+
+def _every_service(
+    repository: Repository, workflows: list[Workflow], variables: dict[str, str]
+) -> tuple[list[Service], dict[str, Unit], list[str]]:
+    """The services that must be off while the repository is public, and what can hide another.
+
+    `public` deletes the variables first. So a service has to be found by its description too, or
+    a run that goes on after that would miss it.
+    """
+    services, problems = services_of(repository.name, workflows, variables)
+    described = _described(repository.name)
+    review = _review_unit(repository.name)
+    units = _units([review, *(service.unit for service in services)]) | described
+    unknown = [text for variable, text in problems.items() if variable in variables]
+    for service in services:
+        if not units[service.unit].installed:
+            unknown.append(f"{service.unit} of {service.variable} is not installed on this server")
+        elif service.unit not in described and service.unit != review:
+            unknown.append(f"the Description of {service.unit} does not say `runner for "
+                           f"{repository.name}`, so a repeated command could not find it")
+    unnamed = [
+        f"{variable} is not set, so its service is unknown"
+        for variable in problems if variable not in variables
+    ]
+    for workflow in workflows:
+        if workflow.events == ("GitHub",):
+            continue
+        for kind, detail in sorted(workflow.places):
+            if kind == "unknown":
+                unknown.append(f"{workflow.file}: this command cannot tell where its jobs run "
+                               f"({detail})")
+            elif kind == "label":
+                text = f"jobs ask for a runner labelled {detail}, and its service is unknown"
+                unnamed += [text] if text not in unnamed else []
+    if len(unnamed) > len(described.keys() - {review, *(service.unit for service in services)}):
+        unknown += unnamed
+    return services, units, unknown
+
+
+def _active(workflows: list[Workflow]) -> list[Workflow]:
+    return [workflow for workflow in workflows if workflow.active]
 
 
 def _still_on(workflows: list[Workflow]) -> list[str]:
@@ -297,15 +415,19 @@ def _still_on(workflows: list[Workflow]) -> list[str]:
 
 
 def _describe(workflow: Workflow) -> str:
-    words = {"variable": "own runner from", "label": "runner labelled", "hosted": "GitHub-hosted",
-             "unknown": "unknown:"}
-    return "; ".join(f"{words[place]} {detail}" for place, detail in sorted(workflow.places))
+    words = {"variable": "own runner from {}", "label": "runner labelled {}",
+             "hosted": "GitHub-hosted {}", "unknown": "unknown ({})"}
+    jobs: dict[str, list[str]] = {}
+    for job, places in workflow.jobs:
+        place = " and ".join(words[kind].format(detail) for kind, detail in sorted(places))
+        jobs.setdefault(place, []).append(job)
+    return "; ".join(f"{', '.join(names)}: {place}" for place, names in jobs.items())
 
 
 def _report_workflows(workflows: list[Workflow]) -> None:
     for workflow in workflows:
-        if workflow.active and workflow.events:
-            events = ", ".join(workflow.events)
+        if workflow.active:
+            events = ", ".join(workflow.events) or "by hand or by a call"
             print(f"WORKFLOW {workflow.file} ({events}): {_describe(workflow)}")
 
 
@@ -324,36 +446,48 @@ def check(repository: Repository) -> int:
     private = repository.about()["private"]
     workflows, variables = repository.workflows(), repository.variables()
     runners = repository.runners()
-    services, problems = services_of(repository.name, workflows, variables)
+    if private:
+        services, problems = services_of(repository.name, _active(workflows), variables)
+        units = _units(service.unit for service in services) | _described(repository.name)
+        unknown = list(problems.values())
+    else:
+        services, units, unknown = _every_service(repository, workflows, variables)
     print(f"REPOSITORY {repository.slug}: {'private' if private else 'public'}")
     _report_workflows(workflows)
     for runner in runners:
         state = ("online" if runner.online else "offline") + (", busy" if runner.busy else "")
         print(f"RUNNER {runner.name} ({', '.join(sorted(runner.labels))}): {state}")
-    todo = []
-    for service in services:
-        up, enabled = _up(service.unit), _enabled(service.unit)
-        value = variables.get(service.variable, "not set")
-        print(f"SERVICE {service.unit}: {'running' if up else 'stopped'}, "
-              f"{'enabled' if enabled else 'not enabled'}; {service.variable}={value}")
-        if not private:
-            if up:
-                todo.append(f"stop {service.unit}: the repository is public")
-            continue
-        if service.variable not in variables:
-            todo.append(f"set {service.variable}: jobs use the account's GitHub-hosted minutes")
-        if not up or not enabled:
-            todo.append(f"start and enable {service.unit}: jobs wait for it")
-        elif not any(runner.online and service.label in runner.labels for runner in runners):
-            print(f"NOTE no runner labelled {service.label} is online now. Between two jobs this "
-                  "is normal: check again in a minute")
+    named = {service.unit: service.variable for service in services}
+    for name, unit in units.items():
+        reason = (f"{named[name]}={variables.get(named[name], 'not set')}" if name in named
+                  else unit.description)
+        if name in named or unit.on:
+            print(f"SERVICE {name}: {'running' if unit.up else 'stopped'}, "
+                  f"{'enabled' if unit.enabled else 'not enabled'}; {reason}")
     if private:
-        todo += problems
+        todo = []
+        for service in services:
+            unit = units[service.unit]
+            if service.variable not in variables:
+                todo.append(f"set {service.variable}: jobs use the account's GitHub-hosted minutes")
+            if not unit.up or not unit.enabled:
+                install = "" if unit.installed else "install, "
+                todo.append(f"{install}start and enable {service.unit}: jobs wait for it")
+            elif not any(runner.online and service.label in runner.labels for runner in runners):
+                print(f"NOTE no runner labelled {service.label} is online now. Between two jobs "
+                      "this is normal: check again in a minute")
+        todo += unknown
         todo += [
             f"turn off {file}: it starts on GitHub-hosted runners" for file in _still_on(workflows)
         ]
         _report_hosted(workflows)
     else:
+        for text in unknown:
+            print(f"NOTE {text}")
+        todo = [
+            f"stop and disable {name}: the repository is public"
+            for name, unit in units.items() if unit.on
+        ]
         todo += [
             f"remove runner {runner.name}: the repository is public, so a pull request from "
             "outside can name its label" for runner in runners
@@ -370,13 +504,16 @@ def _blocked(problems: list[str]) -> bool:
     return bool(problems)
 
 
-def _plan(steps: list[str], confirmed: bool, slug: str, action: str) -> None:
+def _plan(steps: list[str]) -> None:
     for number, step in enumerate(steps, 1):
         print(f"PLAN {number}. {step}")
     if not steps:
         print("PLAN nothing is left to do")
-    elif not confirmed:
-        print(f"Nothing was changed. To do this, add --confirm {slug} to `{action}`")
+
+
+def _only_planned(slug: str, action: str) -> int:
+    print(f"Nothing was changed. To do the plan, add --confirm {slug} to `{action}`")
+    return 0
 
 
 def _set_private(repository: Repository, private: bool) -> None:
@@ -394,16 +531,18 @@ def _unfinished_message(count: int) -> str:
 def make_private(repository: Repository, confirmed: bool) -> int:
     about = repository.about()
     workflows, variables = repository.workflows(), repository.variables()
-    services, problems = services_of(repository.name, workflows, variables)
+    services, unclear = services_of(repository.name, _active(workflows), variables)
+    units = _units(service.unit for service in services)
     missing = [service for service in services if service.variable not in variables]
     turn_off = _still_on(workflows)
     stopped = [
         service for service in services
-        if not _up(service.unit) or not _enabled(service.unit)
+        if not units[service.unit].up or not units[service.unit].enabled
     ]
+    problems = list(unclear.values())
     problems += [
         f"{service.unit} is not installed on this server"
-        for service in stopped if not _installed(service.unit)
+        for service in stopped if not units[service.unit].installed
     ]
     _report_workflows(workflows)
     _report_hosted(workflows)
@@ -423,11 +562,11 @@ def make_private(repository: Repository, confirmed: bool) -> int:
     if not about["private"]:
         steps.append("make the repository private")
     steps += [f"start and enable {service.unit}" for service in stopped]
-    _plan(steps, confirmed, repository.slug, "private")
+    _plan(steps)
     if _blocked(problems):
         return 1
     if not confirmed:
-        return 0
+        return _only_planned(repository.slug, "private")
 
     for service in missing:
         _gh("variable", "set", service.variable, "--repo", repository.slug, "--body", service.label)
@@ -489,18 +628,43 @@ def _watch_empty(repository: Repository, settle: bool) -> None:
         time.sleep(POLL_SECONDS)
 
 
-def make_public(repository: Repository, confirmed: bool) -> int:
+@contextmanager
+def _ended_as_interrupted() -> Iterator[None]:
+    """Let a time limit or a closed terminal end the command like Ctrl-C, so that it can undo."""
+    ends = [number for number in (signal.SIGTERM, signal.SIGHUP)
+            if signal.getsignal(number) == signal.SIG_DFL]
+    for number in ends:
+        signal.signal(number, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        for number in ends:
+            signal.signal(number, signal.SIG_DFL)
+
+
+def _open_and_watch(repository: Repository) -> None:
+    """Make it public, and private again unless the whole watch after it finds no runner."""
+    try:
+        _set_private(repository, False)
+        _watch_empty(repository, settle=False)
+    except BaseException as exc:
+        reason = str(exc) or "the command was interrupted"
+        try:
+            _set_private(repository, True)
+        except BaseException as second:
+            raise SwitchError(
+                f"{repository.slug} MAY BE PUBLIC with a runner: make it private by hand. "
+                f"{reason}; then {str(second) or 'interrupted again'}"
+            ) from exc
+        raise SwitchError(f"the repository is private again, because {reason}") from exc
+
+
+def make_public(repository: Repository, confirmed: bool, no_other_service: bool) -> int:
     about = repository.about()
     workflows, variables = repository.workflows(), repository.variables()
-    services, _ = services_of(repository.name, workflows, variables)
+    services, units, unknown = _every_service(repository, workflows, variables)
     to_delete = sorted({REVIEW_VARIABLE, *(item.variable for item in services)} & variables.keys())
-    # A run that stopped after it deleted the variables finds the services by their runners.
-    units = {f"review-runner@{repository.name}.service", *(item.unit for item in services)}
-    units |= {
-        f"{label}.service" for runner in repository.runners() for label in runner.labels
-        if re.fullmatch(rf"{re.escape(label)}-\d+", runner.name) and _installed(f"{label}.service")
-    }
-    running = [unit for unit in sorted(units) if _up(unit) or _enabled(unit)]
+    running = sorted(name for name, unit in units.items() if unit.on)
     steps = [f"delete the variable {name}" for name in to_delete]
     steps += [f"stop and disable {unit}" for unit in running]
     steps.append(f"see that no runner is registered for {QUIET_SECONDS} seconds")
@@ -508,11 +672,18 @@ def make_public(repository: Repository, confirmed: bool) -> int:
         steps.append("make the repository public, and see the same again")
         print("NOTE everyone can then read the code with its whole history, the issues, the pull "
               "requests and the logs of past Actions runs")
-    _plan(steps, confirmed, repository.slug, "public")
+    _plan(steps)
     if count := repository.unfinished_runs():
         print(f"NOTE {_unfinished_message(count)}")
+    if about["private"] and not no_other_service and _blocked(unknown):
+        print("If no service outside the plan starts a runner for the repository on any server, "
+              "add --no-other-service. One on this server gets into the plan when its Description "
+              f"says `runner for {repository.name}`")
+        return 1
+    for text in unknown:
+        print(f"NOTE {text}")
     if not confirmed:
-        return 0
+        return _only_planned(repository.slug, "public")
 
     for name in to_delete:
         _gh("variable", "delete", name, "--repo", repository.slug)
@@ -524,20 +695,18 @@ def make_public(repository: Repository, confirmed: bool) -> int:
     for unit in running:
         _systemctl("disable", "--now", unit)
         print(f"DONE stopped {unit}")
-    _watch_empty(repository, settle=True)
+    try:
+        _watch_empty(repository, settle=True)
+    except SwitchError as exc:
+        if about["private"]:
+            raise
+        raise SwitchError(
+            f"{repository.slug} IS PUBLIC now, and {exc}. To make it private at once: "
+            f"gh api -X PATCH repos/{repository.slug} -F private=true"
+        ) from exc
     if about["private"]:
-        try:
-            _set_private(repository, False)
-            _watch_empty(repository, settle=False)
-        except Exception as exc:
-            try:
-                _set_private(repository, True)
-            except Exception as second:
-                raise SwitchError(
-                    f"{repository.slug} MAY BE PUBLIC with a runner: make it private by hand. "
-                    f"{exc}; then {second}"
-                ) from exc
-            raise SwitchError(f"the repository is private again, because {exc}") from exc
+        with _ended_as_interrupted():
+            _open_and_watch(repository)
     off = [workflow.file for workflow in workflows if not workflow.active]
     for file in off:
         print(f"NOTE {file} stays off. To use it: "
@@ -552,6 +721,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--confirm", metavar=f"{OWNER}/NAME", help="do the plan of `private` or `public`"
     )
+    parser.add_argument(
+        "--no-other-service", action="store_true",
+        help="with `public`: no service outside the plan starts a runner for the repository",
+    )
     args = parser.parse_args(argv)
     if not _NAME.fullmatch(args.repository):
         parser.error("give the repository's name without its owner")
@@ -560,6 +733,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("check changes nothing: leave out --confirm")
     if args.confirm not in (None, repository.slug):
         parser.error(f"--confirm must be exactly {repository.slug}")
+    if args.no_other_service and args.action != "public":
+        parser.error("--no-other-service belongs to public")
     try:
         if args.action == "check":
             return check(repository)
@@ -568,8 +743,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"this login cannot administer {repository.slug}. A GITHUB_TOKEN or GH_TOKEN in "
                 "the environment takes the place of the login that gh keeps"
             )
-        action = make_private if args.action == "private" else make_public
-        return action(repository, args.confirm is not None)
+        confirmed = args.confirm is not None
+        if args.action == "private":
+            return make_private(repository, confirmed)
+        return make_public(repository, confirmed, args.no_other_service)
     except SwitchError as exc:
         print(f"STOPPED {exc}", file=sys.stderr)
         return 2

@@ -10,6 +10,7 @@ from collections.abc import Callable
 import json
 from pathlib import Path
 import re
+import signal
 import subprocess
 
 import pytest
@@ -23,6 +24,8 @@ PIN = "a" * 40
 OWN = "${{ github.event.repository.private && vars.%s || 'ubuntu-latest' }}"
 REVIEW_UNIT = "review-runner@service.service"
 REVIEW_LABEL = "review-runner-service"
+CI_UNIT = "service-ci.service"
+NO_BUS = "Failed to connect to bus: No medium found"
 
 
 def workflow(events: str, *runs_on: str, uses: str | None = None) -> str:
@@ -41,6 +44,7 @@ class Server:
     """GitHub's answers and the user's services."""
 
     def __init__(self) -> None:
+        self.full_name = SLUG
         self.private = False
         self.admin = True
         self.variables: dict[str, str] = {}
@@ -65,8 +69,13 @@ class Server:
         self.off: set[str] = set()
         self.runs = 0
         self.pulls: list[dict] = []
-        self.units = {REVIEW_UNIT: False, "service-ci.service": False}
-        self.labels = {REVIEW_UNIT: REVIEW_LABEL, "service-ci.service": "service-ci"}
+        self.units = {REVIEW_UNIT: False, CI_UNIT: False}
+        self.enabled: set[str] = set()
+        self.labels = {REVIEW_UNIT: REVIEW_LABEL, CI_UNIT: "service-ci"}
+        self.descriptions = {
+            REVIEW_UNIT: "GitHub Actions review runner for service, one container per job",
+            CI_UNIT: "GitHub Actions runner for service, one container per job",
+        }
         self.foreign: list[str] = []
         self.starts_runner = True
         self.fail: dict[str, str] = {}
@@ -115,18 +124,33 @@ class Server:
 
     def _systemctl(self, args: list[str]) -> tuple[str, int]:
         assert args[:2] == ["systemctl", "--user"], args
-        unit, known = args[-1], args[-1] in self.units
-        if args[2] == "cat":
-            return "", 0 if known else 1
-        if args[2] in ("is-active", "is-enabled"):
-            up = known and self.units[unit]
-            words = ("active", "inactive") if args[2] == "is-active" else ("enabled", "disabled")
-            return words[0 if up else 1] + "\n", 0 if up else 3
+        if args[2] == "list-unit-files":
+            files = ["review-runner@.service", *(unit for unit in self.units if "@" not in unit)]
+            return "".join(f"{unit} disabled enabled\n" for unit in files), 0
+        if args[2] == "list-units":
+            loaded = [unit for unit, up in self.units.items() if up or unit in self.enabled]
+            # A unit in a bad state gets a mark in front.
+            return "".join(f"● {unit} loaded active running ...\n" for unit in loaded), 0
+        if args[2] == "show":
+            assert args[4] == "--", args
+            return "\n".join(self._show(unit) for unit in args[5:]), 0
+        unit = args[-1]
         assert args[2:4] in (["enable", "--now"], ["disable", "--now"]), args
-        assert known, args
+        assert unit in self.units, args
         self.units[unit] = args[2] == "enable"
+        self.enabled.discard(unit)
         self._change(f"{args[2]} {unit}")
         return "", 0
+
+    def _show(self, unit: str) -> str:
+        up = self.units.get(unit, False)
+        enabled = up or unit in self.enabled
+        return (
+            f"Id={unit}\nNames={unit}\nDescription={self.descriptions.get(unit, unit)}\n"
+            f"LoadState={'loaded' if unit in self.units else 'not-found'}\n"
+            f"ActiveState={'active' if up else 'inactive'}\n"
+            f"UnitFileState={'enabled' if enabled else 'disabled' if unit in self.units else ''}\n"
+        )
 
     def _gh(self, args: list[str]) -> tuple[str, int]:
         if args[1] == "variable":
@@ -171,6 +195,7 @@ class Server:
     def _answer(self, path: str) -> object:
         if path == "":
             return {
+                "full_name": self.full_name,
                 "private": self.private, "permissions": {"admin": self.admin},
                 "stargazers_count": 2, "subscribers_count": 1, "forks_count": 0,
             }
@@ -243,10 +268,11 @@ TO_PUBLIC = [
 
 @pytest.mark.parametrize("action", ("check", "private", "public"))
 @pytest.mark.parametrize("start", ("server", "private_server"))
-def test_nothing_changes_without_confirmation(request, action, start) -> None:
+def test_nothing_changes_without_confirmation(request, capsys, action, start) -> None:
     server = request.getfixturevalue(start)
-    switch.main([action, "service"])
+    assert switch.main([action, "service"]) == 0
     assert server.changes == []
+    assert ("To do the plan, add --confirm" in capsys.readouterr().out) is (action != "check")
 
 
 @pytest.mark.parametrize(
@@ -257,6 +283,8 @@ def test_nothing_changes_without_confirmation(request, action, start) -> None:
         ["check", "service", "--confirm", SLUG],
         ["private", "other/service"],
         ["private", "service;id"],
+        ["private", "service", "--no-other-service"],
+        ["check", "service", "--no-other-service"],
     ),
 )
 def test_a_wrong_name_or_confirmation_is_refused_before_any_call(server, arguments) -> None:
@@ -299,7 +327,7 @@ def test_private_continues_after_any_step(server, done) -> None:
     assert server.changes == TO_PRIVATE
 
 
-@pytest.mark.parametrize("done", range(len(TO_PUBLIC)))
+@pytest.mark.parametrize("done", range(len(TO_PUBLIC) - 1))
 def test_public_continues_after_any_step(private_server, done) -> None:
     change = private_server._change
 
@@ -406,15 +434,207 @@ def test_a_runner_that_comes_and_goes_keeps_the_repository_private(private_serve
     assert "public" not in private_server.changes
 
 
+def no_runner_is_listed(server: Server) -> None:
+    """A runner is absent between two jobs, and while its service cannot register it."""
+    server.starts_runner = False
+
+
+def test_public_stops_every_service_when_it_goes_on_without_variables_and_runners(
+    private_server,
+) -> None:
+    private_server.runs = 1
+    assert confirmed("public") == 2
+    private_server.runs = 0
+    no_runner_is_listed(private_server)
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+    assert not any(private_server.units.values())
+
+
+def test_public_stops_the_service_of_a_workflow_that_is_off(private_server) -> None:
+    private_server.off.add("tests.yml")
+    no_runner_is_listed(private_server)
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+def test_public_stops_a_service_that_is_enabled_but_not_running(private_server) -> None:
+    private_server.units[CI_UNIT] = False
+    private_server.enabled = {CI_UNIT}
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    (
+        (None, "CI_RUNNER is not set, so its service is unknown"),
+        ("elsewhere", "elsewhere.service of CI_RUNNER is not installed on this server"),
+        ("--now", "CI_RUNNER is '--now', which cannot be the name of a service"),
+        ("service-ci", f"the Description of {CI_UNIT} does not say `runner for service`"),
+    ),
+)
+def test_a_service_that_cannot_be_told_keeps_the_repository_private(
+    private_server, capsys, value, reason
+) -> None:
+    """Its description does not name the repository, and no runner of it is listed."""
+    private_server.descriptions[CI_UNIT] = "Runs the checks"
+    private_server.variables["CI_RUNNER"] = value
+    if value is None:
+        del private_server.variables["CI_RUNNER"]
+    no_runner_is_listed(private_server)
+    assert confirmed("public") == 1
+    assert private_server.changes == []
+    out = capsys.readouterr().out
+    assert f"BLOCKED {reason}" in out
+    assert "add --no-other-service" in out
+    assert "--confirm" not in out
+
+
+def test_public_stops_on_a_server_without_the_review_service(private_server, capsys) -> None:
+    """Also when an earlier run on the right server has deleted the variable."""
+    del private_server.units[REVIEW_UNIT]
+    for _ in range(2):
+        assert confirmed("public") == 1
+        assert private_server.changes == []
+        assert f"BLOCKED {REVIEW_UNIT} of REVIEW_RUNNER is not" in capsys.readouterr().out
+        private_server.variables.pop("REVIEW_RUNNER", None)
+
+
+@pytest.mark.parametrize(
+    ("file", "reason"),
+    (
+        (workflow(ON_PULL_REQUEST, "[self-hosted, device]"),
+         "jobs ask for a runner labelled self-hosted,device, and its service is unknown"),
+        (workflow(ON_PULL_REQUEST, "${{ matrix.os }}"),
+         "odd.yml: this command cannot tell where its jobs run (${{ matrix.os }})"),
+        (None, "odd.yml: this command cannot tell where its jobs run (no jhw7500/service"),
+        (workflow(ON_PULL_REQUEST, OWN % "DEVICE"), "DEVICE is not set, so its service is unknown"),
+    ),
+    ids=("label", "expression", "unreadable", "second variable"),
+)
+def test_a_job_whose_runner_is_unknown_keeps_the_repository_private(
+    private_server, capsys, file, reason
+) -> None:
+    """The one service that is described is the one of CI_RUNNER, and says nothing about this."""
+    private_server.files["odd.yml"] = file
+    no_runner_is_listed(private_server)
+    assert confirmed("public") == 1
+    assert private_server.changes == []
+    assert f"BLOCKED {reason}" in capsys.readouterr().out
+    assert switch.main(["public", "service", "--confirm", SLUG, "--no-other-service"]) == 0
+    assert private_server.changes == TO_PUBLIC
+    assert f"NOTE {reason}" in capsys.readouterr().out
+
+
+def test_the_service_of_a_labelled_runner_is_stopped(private_server) -> None:
+    private_server.files["tests.yml"] = workflow(ON_PULL_REQUEST, "[self-hosted, device]")
+    del private_server.variables["CI_RUNNER"]
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC[1:]
+
+
+def test_a_workflow_that_github_runs_itself_hides_no_service(private_server, monkeypatch) -> None:
+    answer = private_server._answer
+
+    def with_dependabot(path: str) -> object:
+        found = answer(path)
+        if path.startswith("/actions/workflows"):
+            found["workflows"].append(
+                {"path": "dynamic/dependabot/dependabot-updates", "state": "active"}
+            )
+        return found
+
+    monkeypatch.setattr(private_server, "_answer", with_dependabot)
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+@pytest.mark.parametrize(
+    ("description", "found"),
+    (
+        ("GitHub Actions runner for service", True),
+        ("The Runner for jhw7500/service.", True),
+        ("GitHub Actions runner for service-two, one container per job", False),
+        ("GitHub Actions runner for service.js", False),
+        ("GitHub Actions runner for other/service", False),
+        ("The service for a runner", False),
+    ),
+)
+def test_only_the_service_of_this_repository_is_found(server, description, found) -> None:
+    server.units["other.service"] = True
+    server.descriptions["other.service"] = description
+    assert ("other.service" in switch._described("service")) is found
+
+
+def test_the_services_of_this_repository_describe_themselves() -> None:
+    unit = (ROOT / ".github/runner/review-runner@.service").read_text("utf-8")
+    assert re.search(r"^Description=.*\brunner for %i,", unit, re.M)
+
+
+@pytest.mark.parametrize(
+    ("action", "query"),
+    (
+        ("check", "show"), ("check", "list-unit-files"), ("check", "list-units"),
+        ("public", "show"), ("public", "list-unit-files"), ("public", "list-units"),
+        # It asks only for the services that the variables name.
+        ("private", "show"),
+    ),
+)
+def test_a_systemd_that_does_not_answer_changes_nothing(
+    private_server, capsys, action, query
+) -> None:
+    """Without the user bus systemctl prints nothing, which does not mean that a service is off."""
+    no_runner_is_listed(private_server)
+    private_server.fail = {f"^systemctl --user {query}": NO_BUS}
+    confirm = [] if action == "check" else ["--confirm", SLUG]
+    assert switch.main([action, "service", *confirm]) == 2
+    assert private_server.changes == []
+    assert NO_BUS in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("gap", ("Id=", "LoadState=", "ActiveState=", "UnitFileState="))
+def test_a_gap_in_the_answer_of_systemd_is_an_error(private_server, monkeypatch, gap) -> None:
+    show = private_server._show
+    monkeypatch.setattr(private_server, "_show", lambda unit: "".join(
+        line for line in show(unit).splitlines(True)
+        if not line.startswith((gap, "Names=" if gap == "Id=" else gap))
+    ))
+    assert confirmed("public") == 2
+    assert private_server.changes == []
+
+
+@pytest.mark.parametrize("state", ("activating", "deactivating", "reloading"))
+def test_a_service_between_two_states_counts_as_running(private_server, state) -> None:
+    show = private_server._show
+    private_server.units[CI_UNIT] = False
+    private_server._show = lambda unit: show(unit).replace(
+        "ActiveState=inactive", f"ActiveState={state}"
+    )
+    assert switch._units([CI_UNIT])[CI_UNIT].on
+
+
+def test_an_old_or_differently_written_name_changes_nothing(server, capsys) -> None:
+    """GitHub answers to it, but the services and runners carry the real name."""
+    server.full_name = "jhw7500/Service"
+    for action in ("private", "public"):
+        assert confirmed(action) == 2
+    assert switch.main(["check", "service"]) == 2
+    assert server.changes == []
+    assert "'jhw7500/Service': use that name" in capsys.readouterr().err
+
+
 def test_a_repository_that_is_already_public_is_still_watched(server, capsys) -> None:
-    """A run that was stopped right after the change has not seen the list after it."""
+    """A run that was killed right after the change has not seen the list after it."""
     server.variables = {}
     assert confirmed("public") == 0
     assert server.now >= switch.QUIET_SECONDS
     server.foreign = ["device"]
     assert confirmed("public") == 2
     assert server.changes == []
-    assert "runners are registered: device" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "jhw7500/service IS PUBLIC now, and runners are registered: device" in error
+    assert "gh api -X PATCH repos/jhw7500/service -F private=true" in error
 
 
 def test_a_runner_that_leaves_the_list_slowly_does_not_stop_public(private_server) -> None:
@@ -431,6 +651,29 @@ def test_a_runner_seen_after_the_change_makes_the_repository_private_again(
     assert confirmed("public") == 2
     assert private_server.changes == [*TO_PUBLIC, "private"]
     assert "private again" in capsys.readouterr().err
+
+
+def interrupt() -> None:
+    raise KeyboardInterrupt
+
+
+@pytest.mark.parametrize(
+    "stop",
+    (interrupt, lambda: signal.raise_signal(signal.SIGTERM),
+     lambda: signal.raise_signal(signal.SIGHUP)),
+    ids=("keyboard", "time limit", "closed terminal"),
+)
+def test_an_interrupted_watch_after_the_change_makes_the_repository_private_again(
+    private_server, capsys, stop
+) -> None:
+    before = [signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)]
+    private_server.after("public", 30, stop)
+    assert confirmed("public") == 2
+    assert before == [signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)]
+    assert private_server.changes == [*TO_PUBLIC, "private"]
+    assert "private again, because the command was interrupted" in capsys.readouterr().err
+    assert confirmed("public") == 0
+    assert private_server.private is False
 
 
 def test_an_unreadable_list_after_the_change_makes_the_repository_private_again(
@@ -490,8 +733,8 @@ def test_check_finds_nothing_to_do_in_both_finished_states(server, capsys) -> No
     assert switch.main(["check", "service"]) == 0
     out = capsys.readouterr().out
     assert "REPOSITORY jhw7500/service: private" in out
-    assert "WORKFLOW claude.yml (issue_comment): own runner from REVIEW_RUNNER" in out
-    assert "gemini-triage.yml" not in out
+    assert "WORKFLOW claude.yml (issue_comment): call: own runner from REVIEW_RUNNER\n" in out
+    assert "WORKFLOW gemini-triage.yml (by hand or by a call): job0: GitHub-hosted" in out
 
 
 def test_check_names_what_is_missing_after_only_the_visibility_changed(server, capsys) -> None:
@@ -515,11 +758,47 @@ def test_check_reports_a_runner_of_a_public_repository(server, capsys) -> None:
     assert "TODO remove runner device: the repository is public" in capsys.readouterr().out
 
 
+def test_check_reports_every_service_that_is_on_in_a_public_repository(server, capsys) -> None:
+    """Also one that only starts with the server, and one that no variable names."""
+    server.variables = {}
+    server.enabled = {REVIEW_UNIT}
+    server.units[CI_UNIT] = True
+    no_runner_is_listed(server)
+    assert switch.main(["check", "service"]) == 1
+    out = capsys.readouterr().out
+    assert f"TODO stop and disable {REVIEW_UNIT}: the repository is public" in out
+    assert f"TODO stop and disable {CI_UNIT}: the repository is public" in out
+
+
+def test_check_says_where_each_job_runs(server, capsys) -> None:
+    server.files["two.yml"] = workflow(
+        ON_PULL_REQUEST, "ubuntu-24.04", OWN % "CI_RUNNER", "ubuntu-24.04"
+    )
+    switch.main(["check", "service"])
+    assert (
+        "WORKFLOW two.yml (pull_request): job0, job2: GitHub-hosted ubuntu-24.04; "
+        "job1: own runner from CI_RUNNER\n"
+    ) in capsys.readouterr().out
+
+
+def test_a_call_that_cannot_be_read_hides_no_other_job(server, capsys) -> None:
+    server.files["tests.yml"] = workflow(
+        ON_PULL_REQUEST, OWN % "CI_RUNNER",
+        uses=f"jhw7500/automation/.github/workflows/gone.yml@{PIN}",
+    )
+    assert confirmed("private") == 0
+    assert server.changes == TO_PRIVATE
+    assert (
+        "job0: own runner from CI_RUNNER; "
+        f"call: unknown (no jhw7500/automation/.github/workflows/gone.yml at {PIN})\n"
+    ) in capsys.readouterr().out
+
+
 def test_a_call_inside_a_shared_workflow_is_followed_at_the_same_pin(server, capsys) -> None:
     server.shared["review.yml"] = workflow("  workflow_call:\n", "ubuntu-24.04")
     switch.main(["check", "service"])
     assert (
-        "WORKFLOW claude.yml (issue_comment): GitHub-hosted ubuntu-24.04; "
+        "WORKFLOW claude.yml (issue_comment): call: GitHub-hosted ubuntu-24.04 and "
         "own runner from REVIEW_RUNNER\n"
     ) in capsys.readouterr().out
 
@@ -530,9 +809,15 @@ def test_an_unclear_workflow_does_not_stop_the_check(server, capsys) -> None:
     server.files["odd.yml"] = workflow(ON_PULL_REQUEST, uses="docker://image")
     assert switch.main(["check", "service"]) == 0
     out = capsys.readouterr().out
-    assert "WORKFLOW elsewhere.yml (unknown): unknown: no jhw7500/service" in out
-    assert "WORKFLOW broken.yml (unknown): unknown: jhw7500/service" in out
-    assert "WORKFLOW odd.yml (pull_request): unknown: docker://image\n" in out
+    assert "WORKFLOW elsewhere.yml (unknown): every job: unknown (no jhw7500/service" in out
+    assert "WORKFLOW broken.yml (unknown): every job: unknown (jhw7500/service" in out
+    assert "WORKFLOW odd.yml (pull_request): call: unknown (docker://image)\n" in out
+
+
+def test_a_workflow_that_calls_itself_ends_as_unknown(server, capsys) -> None:
+    server.files["loop.yml"] = workflow(ON_PULL_REQUEST, uses="./.github/workflows/loop.yml")
+    assert switch.main(["check", "service"]) == 0
+    assert "call: unknown (too many nested workflows)" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -551,6 +836,20 @@ def test_an_unclear_workflow_does_not_stop_the_check(server, capsys) -> None:
 )
 def test_where_a_job_runs_while_the_repository_is_private(runs_on, place) -> None:
     assert switch.place_of(runs_on) == place
+
+
+@pytest.mark.parametrize(
+    ("file", "turned_off"),
+    (
+        ("gemini-auto-review.yml", True), ("opencode.yml", True),
+        ("_self-gemini-auto-review.yml", True), ("_self-opencode-auto-review.yml", True),
+        ("_self-claude-review.yml", False), ("test-gemini.yml", False),
+    ),
+)
+def test_private_turns_off_only_the_gemini_and_opencode_callers(server, file, turned_off) -> None:
+    server.files = {file: workflow(ON_PULL_REQUEST, "ubuntu-latest")}
+    assert confirmed("private") == 0
+    assert (f"turn off {file}" in server.changes) is turned_off
 
 
 def test_the_shared_workflows_of_this_repository_are_recognized() -> None:
