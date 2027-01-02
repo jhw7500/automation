@@ -210,8 +210,10 @@ an agent adds `--confirm` only after the user named that repository for it.
 With `--confirm`, `private` sets `REVIEW_RUNNER`, turns off the Gemini and OpenCode callers that
 start by themselves, makes the repository private, and starts the services until their runners are
 online. It stops before the change while a run is unfinished or a pull request from another
-repository is open. It can wait two minutes for the runners, so give it a time limit of ten
-minutes.
+repository is open.
+
+Both commands wait up to two minutes for a runner that is not online, because between two jobs it
+is missing for a moment. Give them a time limit of ten minutes.
 
 A step that is already done is left out, so the same command continues a run that stopped. The
 exit codes are:

@@ -270,8 +270,8 @@ def test_private_goes_in_the_safe_order(server, capsys) -> None:
     assert confirmed("private") == 0
     assert server.changes == TO_PRIVATE
     out = capsys.readouterr().out
-    assert "DONE review-runner-service-1 is online" in out
-    assert "DONE service-ci-1 is online" in out
+    assert f"DONE {REVIEW_UNIT} has an online runner" in out
+    assert f"DONE {CI_UNIT} has an online runner" in out
 
 
 @pytest.mark.parametrize("done", range(len(TO_PRIVATE)))
@@ -336,6 +336,19 @@ def test_an_unprepared_repository_is_not_made_private(server, capsys, prepare, r
     assert confirmed("private") == 1
     assert server.changes == []
     assert reason in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("state", ("masked", "bad-setting", "error"))
+def test_a_service_that_systemd_cannot_start_stops_private_before_any_change(
+    server, capsys, state
+) -> None:
+    show = server._show
+    server._show = lambda unit: show(unit).replace(
+        "LoadState=loaded", f"LoadState={state}" if unit == REVIEW_UNIT else "LoadState=loaded"
+    )
+    assert confirmed("private") == 1
+    assert server.changes == []
+    assert f"BLOCKED {REVIEW_UNIT} is not installed on this server, or" in capsys.readouterr().out
 
 
 def test_a_runner_that_never_comes_online_is_an_error_and_stays_private(server, capsys) -> None:
@@ -565,6 +578,42 @@ def test_check_names_what_is_missing_after_only_the_visibility_changed(server, c
         "NOTE matrix.yml: this command cannot tell",
     ):
         assert line in out
+
+
+def test_check_reports_a_service_whose_runner_never_comes_online(private_server, capsys) -> None:
+    """As with a service that fails at each start: systemd calls it activating."""
+    private_server.labels[CI_UNIT] = "another-label"
+    assert switch.main(["check", "service"]) == 1
+    out = capsys.readouterr().out
+    assert f"TODO see why {CI_UNIT} has no online runner" in out
+    assert "SUMMARY todo=1\n" in out
+
+
+def test_check_reports_a_service_whose_runner_is_registered_but_offline(
+    private_server, capsys
+) -> None:
+    runners = private_server._runners
+    private_server._runners = lambda: [{**runner, "status": "offline"} for runner in runners()]
+    assert switch.main(["check", "service"]) == 1
+    assert f"TODO see why {CI_UNIT} has no online runner" in capsys.readouterr().out
+
+
+def test_check_waits_for_a_runner_between_two_jobs(private_server, monkeypatch) -> None:
+    def sleep(seconds: float) -> None:
+        private_server.now += seconds
+        private_server.starts_runner = private_server.now >= 60
+
+    private_server.starts_runner = False
+    monkeypatch.setattr(switch.time, "sleep", sleep)
+    assert switch.main(["check", "service"]) == 0
+    assert private_server.now == 60
+
+
+def test_check_does_not_wait_for_a_service_that_is_off(private_server, capsys) -> None:
+    private_server.units[CI_UNIT] = False
+    assert switch.main(["check", "service"]) == 1
+    assert private_server.now == 0
+    assert "SUMMARY todo=1\n" in capsys.readouterr().out
 
 
 def test_check_reports_a_runner_of_a_public_repository(server, capsys) -> None:

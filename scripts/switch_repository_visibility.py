@@ -333,7 +333,8 @@ def _units(names: Iterable[str]) -> dict[str, Unit]:
             break
         units[name] = Unit(
             facts.get("Description", ""),
-            facts["LoadState"] != "not-found",
+            # A masked or broken unit is there, but it cannot start.
+            facts["LoadState"] == "loaded",
             # Between two jobs the service waits for its restart, which systemd calls activating.
             facts["ActiveState"] not in ("inactive", "failed"),
             facts["UnitFileState"].startswith("enabled"),
@@ -469,17 +470,20 @@ def check(repository: Repository) -> int:
             print(f"SERVICE {name}: {'running' if unit.up else 'stopped'}, "
                   f"{'enabled' if unit.enabled else 'not enabled'}; {reason}")
     if private:
-        todo = []
+        todo, running = [], []
         for service in services:
             unit = units[service.unit]
             if service.variable not in variables:
                 todo.append(f"set {service.variable}: jobs use the account's GitHub-hosted minutes")
             if not unit.up or not unit.enabled:
-                install = "" if unit.installed else "install, "
+                install = "" if unit.installed else "install or repair, "
                 todo.append(f"{install}start and enable {service.unit}: jobs wait for it")
-            elif not any(runner.online and service.label in runner.labels for runner in runners):
-                print(f"NOTE no runner labelled {service.label} is online now. Between two jobs "
-                      "this is normal: check again in a minute")
+            else:
+                running.append(service)
+        todo += [
+            f"see why {service.unit} has no online runner: jobs wait for it"
+            for service in _without_runner(repository, running)
+        ]
         todo += unknown
         todo += [
             f"turn off {file}: it starts on GitHub-hosted runners" for file in _still_on(workflows)
@@ -538,7 +542,7 @@ def make_private(repository: Repository, confirmed: bool) -> int:
     ]
     problems = list(unclear.values())
     problems += [
-        f"{service.unit} is not installed on this server"
+        f"{service.unit} is not installed on this server, or systemd cannot load it"
         for service in stopped if not units[service.unit].installed
     ]
     _report_workflows(workflows)
@@ -581,28 +585,34 @@ def make_private(repository: Repository, confirmed: bool) -> int:
     for service in stopped:
         _systemctl("enable", "--now", service.unit)
         print(f"DONE started {service.unit}")
-    _wait_online(repository, services)
+    if offline := _without_runner(repository, services):
+        units = ", ".join(sorted(service.unit for service in offline))
+        raise SwitchError(
+            f"no runner came online for {units}. The repository stays as it is and its jobs "
+            "wait. See `journalctl --user -u UNIT`, then repeat the command"
+        )
+    for service in services:
+        print(f"DONE {service.unit} has an online runner")
     print("Open or update one pull request and see that each of its checks starts and ends")
     return 0
 
 
-def _wait_online(repository: Repository, services: list[Service]) -> None:
-    waiting = {service.label: service.unit for service in services}
+def _without_runner(repository: Repository, services: list[Service]) -> list[Service]:
+    """The services whose runner does not come online in time.
+
+    Between two jobs a runner is missing until its service has started the next one.
+    """
     deadline = time.monotonic() + ONLINE_SECONDS
-    while True:
-        for runner in repository.runners():
-            for label in runner.labels & waiting.keys() if runner.online else ():
-                print(f"DONE {runner.name} is online")
-                del waiting[label]
-        if not waiting:
-            return
-        if time.monotonic() >= deadline:
-            units = ", ".join(sorted(waiting.values()))
-            raise SwitchError(
-                f"no runner came online for {units}. The repository stays as it is and its jobs "
-                "wait. See `journalctl --user -u UNIT`, then repeat the command"
-            )
+    while services:
+        runners = repository.runners()
+        services = [
+            service for service in services
+            if not any(runner.online and service.label in runner.labels for runner in runners)
+        ]
+        if not services or time.monotonic() >= deadline:
+            break
         time.sleep(POLL_SECONDS)
+    return services
 
 
 def main(argv: list[str] | None = None) -> int:
