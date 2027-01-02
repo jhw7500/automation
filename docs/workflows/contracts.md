@@ -256,9 +256,13 @@ and it prints how to turn them on.
 change, or a step fails there, it ends with 2 and prints the command that does so at once. After an
 interruption repeat it: in a repository that is already public it stops the services and watches
 the list, also while runs are unfinished. When it stopped before the change, the repository is
-private and its services are off: repeat it, or start them again with `private`.
+private and some of its services may be off: repeat it, or go back with `private`. That starts the
+services that the variables name. For any other service that is off, `private` and `check` print the
+command that starts it.
 
-`public` stops before any change when a service that it does not know may start a runner:
+In a private repository `public` stops before any change when a service that it does not know may
+start a runner. In one that is already public it prints a `NOTE` for the first three and goes on,
+and a runner that stays registered makes it end with 2:
 
 - a variable is not set, or its service is not on this server;
 - a job asks for a runner by its label, or a workflow does not say where its jobs run;

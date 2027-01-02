@@ -447,6 +447,18 @@ def _report_hosted(workflows: list[Workflow]) -> None:
                 print(f"NOTE {workflow.file}: this command cannot tell where its jobs run")
 
 
+def _report_left_off(
+    repository: Repository, workflows: list[Workflow], variables: dict[str, str],
+    services: list[Service],
+) -> None:
+    """`public` stops every service that it finds, and `private` starts only `services`."""
+    started = {_review_unit(repository.name), *(service.unit for service in services)}
+    for name, unit in _every_service(repository, workflows, variables)[1].items():
+        if name not in started and unit.installed and not unit.on:
+            print(f"NOTE {name} is off, and no variable that is in use names it. If a job waits "
+                  f"for its runner: systemctl --user enable --now {name}")
+
+
 def check(repository: Repository) -> int:
     private = repository.about()["private"]
     workflows, variables = repository.workflows(), repository.variables()
@@ -492,6 +504,7 @@ def check(repository: Repository) -> int:
             f"turn off {file}: it starts on GitHub-hosted runners" for file in _still_on(workflows)
         ]
         _report_hosted(workflows)
+        _report_left_off(repository, workflows, variables, services)
     else:
         for text in unknown:
             print(f"NOTE {text}")
@@ -551,6 +564,7 @@ def make_private(repository: Repository, confirmed: bool) -> int:
     ]
     _report_workflows(workflows)
     _report_hosted(workflows)
+    _report_left_off(repository, workflows, variables, services)
     if not about["private"]:
         if count := repository.unfinished_runs():
             problems.append(_unfinished_message(count))
@@ -659,42 +673,55 @@ def _stop(units: list[str]) -> None:
 def make_public(repository: Repository, confirmed: bool, no_other_service: bool) -> int:
     """The variables stay: a public repository ignores them, and they name the services again."""
     private = repository.about()["private"]
-    workflows, variables = repository.workflows(), repository.variables()
-    told, units, unknown = _every_service(repository, workflows, variables)
-    known = {variables[variable] for variable in told}
-    unknown += [
-        f"runner {runner.name} has none of the labels that the variables name "
-        f"({', '.join(sorted(runner.labels))})"
-        for runner in repository.runners() if not runner.labels & known
-    ]
-    running = sorted(name for name, unit in units.items() if unit.on)
-    steps = [f"stop and disable {unit}" for unit in running]
-    steps.append(f"see that no runner is registered for {QUIET_SECONDS} seconds")
-    if private:
-        steps.append("make the repository public, and see the same again")
-        print("NOTE everyone can then read the code with its whole history, the issues, the pull "
-              "requests and the logs of past Actions runs")
-    _plan(steps)
-    # In a repository that is public already nothing may delay the stop of its runners.
-    problems, notes = [], []
-    if count := repository.unfinished_runs():
-        (problems if private else notes).append(_unfinished_message(count))
-    asked = private and not no_other_service
-    (problems if asked else notes).extend(unknown)
-    for text in notes:
-        print(f"NOTE {text}")
-    if _blocked(problems):
-        if asked and unknown:
-            print("If no service outside the plan starts a runner for the repository on any "
-                  "server, add --no-other-service. One on this server gets into the plan when its "
-                  f"Description says `runner for {repository.name}`")
-        return 1
-    if not confirmed:
-        print(f"Nothing was changed. To do the plan, add --confirm {repository.slug}")
-        return 0
-
-    state = None if private else "IS"
+    way_back = (
+        f"To make it private at once: gh api -X PATCH repos/{repository.slug} -F private=true"
+    )
+    public = f"THE REPOSITORY {{}} PUBLIC. {way_back}"
+    state = "" if private else public.format("IS")
     try:
+        workflows, variables = repository.workflows(), repository.variables()
+        told, units, unknown = _every_service(repository, workflows, variables)
+        problems = []
+        # In a repository that is public already nothing may delay the stop of its services.
+        if private:
+            known = {variables[variable] for variable in told}
+            unknown += [
+                f"runner {runner.name} has none of the labels that the variables name "
+                f"({', '.join(sorted(runner.labels))})"
+                for runner in repository.runners() if not runner.labels & known
+            ]
+            if count := repository.unfinished_runs():
+                problems.append(_unfinished_message(count))
+        running = sorted(name for name, unit in units.items() if unit.on)
+        steps = [f"stop and disable {unit}" for unit in running]
+        steps.append(f"see that no runner is registered for {QUIET_SECONDS} seconds")
+        if private:
+            steps.append("make the repository public, and see the same again")
+            print("NOTE everyone can then read the code with its whole history, the issues, the "
+                  "pull requests and the logs of past Actions runs")
+        _plan(steps)
+        asked = private and not no_other_service
+        if asked:
+            problems += unknown
+        else:
+            for text in unknown:
+                print(f"NOTE {text}")
+        if _blocked(problems):
+            if asked and unknown:
+                print("If no service outside the plan starts a runner for the repository on any "
+                      "server, add --no-other-service. One on this server gets into the plan when "
+                      f"its Description says `runner for {repository.name}`")
+            return 1
+        if not confirmed:
+            print(f"Nothing was changed. To do the plan, add --confirm {repository.slug}")
+            return 0
+
+        if private:
+            state = (
+                "The repository is still private, and some of its services may be off. Repeat the "
+                "command, or go back with `private`: it starts the services that the variables "
+                "name, and names the others that are off"
+            )
         _stop(running)
         _watch_no_runner(repository, settle=True)
         if private:
@@ -703,28 +730,24 @@ def make_public(repository: Repository, confirmed: bool, no_other_service: bool)
                     f"{count} runs are not finished, and a job for the repository's own runner "
                     "waits until you cancel it"
                 )
-            state = "MAY BE"
+            state = public.format("MAY BE")
             _set_private(repository, False)
-            state = "IS"
+            state = public.format("IS")
+            # Not on stdout, which keeps a line back while it is no terminal, and can be closed.
             print("DONE the repository is public. Its list of runners is watched for "
-                  f"{QUIET_SECONDS} more seconds: after an interruption, repeat the command",
-                  flush=True)
+                  f"{QUIET_SECONDS} more seconds: after an interruption, repeat the command. "
+                  f"{way_back}", file=sys.stderr)
             _watch_no_runner(repository, settle=False)
-    except SwitchError as exc:
-        if state is None:
-            raise SwitchError(
-                f"{exc}. The repository is still private, and its services were stopped: repeat "
-                "the command, or start them again with `private`"
-            ) from exc
-        raise SwitchError(
-            f"{exc}. THE REPOSITORY {state} PUBLIC. To make it private at once: "
-            f"gh api -X PATCH repos/{repository.slug} -F private=true"
-        ) from exc
-    print(f"DONE no runner was registered for {QUIET_SECONDS} seconds")
-    for workflow in workflows:
-        if not workflow.active:
-            print(f"NOTE {workflow.file} stays off. To use it: "
-                  f"gh workflow enable {workflow.file} --repo {repository.slug}")
+        print(f"DONE no runner was registered for {QUIET_SECONDS} seconds")
+        for workflow in workflows:
+            if not workflow.active:
+                print(f"NOTE {workflow.file} stays off. To use it: "
+                      f"gh workflow enable {workflow.file} --repo {repository.slug}")
+    except Exception as exc:
+        if not state:
+            raise
+        reason = str(exc) if isinstance(exc, SwitchError) else repr(exc)
+        raise SwitchError(f"{reason}. {state}") from exc
     return 0
 
 
