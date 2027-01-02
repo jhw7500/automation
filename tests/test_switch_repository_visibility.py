@@ -1,11 +1,13 @@
-"""The operator command that makes a repository private in a safe order (issue #311).
+"""The operator command that makes a repository private or public in a safe order (issue #311).
 
 `gh` and `systemctl` are one simulated server: every change is recorded in order, and a service that
-is started registers its runner as the real one does.
+is started or stopped registers or removes its runner as the real one does.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import io
 import json
 from pathlib import Path
 import re
@@ -79,12 +81,26 @@ class Server:
         self.fail: dict[str, str] = {}
         self.changes: list[str] = []
         self.now = 0.0
+        self.later: list[tuple[float, Callable[[], object]]] = []
+        self.hooks: dict[str, tuple[float, Callable[[], object]]] = {}
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
+        assert self.now < 3600, "the command waits without an end"
+        due = [action for moment, action in self.later if moment <= self.now]
+        self.later = [item for item in self.later if item[0] > self.now]
+        for action in due:
+            action()
+
+    def after(self, change: str, seconds: float, action: Callable[[], object]) -> None:
+        """Make something happen while the command waits, some time after one of its changes."""
+        self.hooks[change] = (seconds, action)
 
     def _change(self, text: str) -> None:
         self.changes.append(text)
+        if text in self.hooks:
+            seconds, action = self.hooks.pop(text)
+            self.later.append((self.now + seconds, action))
 
     def _runners(self) -> list[dict]:
         names = [
@@ -122,9 +138,11 @@ class Server:
             assert args[4] == "--", args
             return "\n".join(self._show(unit) for unit in args[5:]), 0
         unit = args[-1]
-        assert args[2:4] == ["enable", "--now"] and unit in self.units, args
-        self.units[unit] = True
-        self._change(f"enable {unit}")
+        assert args[2:4] in (["enable", "--now"], ["disable", "--now"]), args
+        assert unit in self.units, args
+        self.units[unit] = args[2] == "enable"
+        self.enabled.discard(unit)
+        self._change(f"{args[2]} {unit}")
         return "", 0
 
     def _show(self, unit: str) -> str:
@@ -150,9 +168,9 @@ class Server:
             return "", 0
         assert args[1] == "api", args
         if "-X" in args:
-            assert args[2:7] == ["-X", "PATCH", f"repos/{SLUG}", "-F", "private=true"], args
-            self.private = True
-            self._change("private")
+            assert args[2:6] == ["-X", "PATCH", f"repos/{SLUG}", "-F"], args
+            self.private = {"private=true": True, "private=false": False}[args[6]]
+            self._change("private" if self.private else "public")
             return "", 0
         path = next(item for item in args if item.startswith("repos/"))
         if "contents/" in path:
@@ -237,15 +255,17 @@ TO_PRIVATE = [
     "enable service-ci.service",
     f"enable {REVIEW_UNIT}",
 ]
+TO_PUBLIC = [f"disable {REVIEW_UNIT}", "disable service-ci.service", "public"]
+WAY_BACK = f"gh api -X PATCH repos/{SLUG} -F private=true"
 
 
-@pytest.mark.parametrize("action", ("check", "private"))
+@pytest.mark.parametrize("action", ("check", "private", "public"))
 @pytest.mark.parametrize("start", ("server", "private_server"))
 def test_nothing_changes_without_confirmation(request, capsys, action, start) -> None:
     server = request.getfixturevalue(start)
     assert switch.main([action, "service"]) == 0
     assert server.changes == []
-    assert ("To do the plan, add --confirm" in capsys.readouterr().out) is (action == "private")
+    assert ("To do the plan, add --confirm" in capsys.readouterr().out) is (action != "check")
 
 
 @pytest.mark.parametrize(
@@ -253,8 +273,10 @@ def test_nothing_changes_without_confirmation(request, capsys, action, start) ->
     (
         ["private", "service", "--confirm", "service"],
         ["private", "service", "--confirm", "jhw7500/other"],
-        ["public", "service", "--confirm", SLUG],
+        ["public", "service", "--confirm", "jhw7500/other"],
         ["check", "service", "--confirm", SLUG],
+        ["check", "service", "--no-other-service"],
+        ["private", "service", "--no-other-service"],
         ["private", "other/service"],
         ["private", "service;id"],
     ),
@@ -381,6 +403,280 @@ def test_no_service_starts_when_github_did_not_make_it_private(server, capsys) -
     assert "GitHub accepted the change but did not make it" in capsys.readouterr().err
 
 
+def test_public_goes_in_the_safe_order(private_server, capsys) -> None:
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+    assert private_server.now >= 2 * switch.QUIET_SECONDS
+    assert private_server.variables == {"CI_RUNNER": "service-ci", "REVIEW_RUNNER": REVIEW_LABEL}
+    out = capsys.readouterr().out
+    assert "gh workflow enable opencode.yml --repo jhw7500/service" in out
+    assert "NOTE everyone can then read the code with its whole history" in out
+
+
+def test_a_repository_goes_to_public_and_back_with_nothing_left_to_do(private_server) -> None:
+    for action, runs in (("public", TO_PUBLIC), ("private", ["private", *TO_PRIVATE[-2:]])):
+        private_server.changes.clear()
+        assert confirmed(action) == 0
+        assert private_server.changes == runs
+        assert switch.main(["check", "service"]) == 0
+
+
+@pytest.mark.parametrize("done", range(len(TO_PUBLIC)))
+def test_public_continues_after_any_step(private_server, done) -> None:
+    change = private_server._change
+
+    def stop_after(text: str) -> None:
+        change(text)
+        if len(private_server.changes) == done + 1:
+            raise KeyboardInterrupt
+
+    private_server._change = stop_after
+    with pytest.raises(KeyboardInterrupt):
+        confirmed("public")
+    private_server._change = change
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+def test_a_command_that_is_killed_has_said_that_the_repository_is_public(
+    private_server, monkeypatch
+) -> None:
+    """A pipe gets nothing of a killed command but what was flushed before."""
+    class Pipe(io.StringIO):
+        sent = ""
+
+        def flush(self) -> None:
+            self.sent = self.getvalue()
+
+    def killed() -> None:
+        raise KeyboardInterrupt
+
+    pipe = Pipe()
+    monkeypatch.setattr(switch.sys, "stdout", pipe)
+    private_server.after("public", 0, killed)
+    with pytest.raises(KeyboardInterrupt):
+        confirmed("public")
+    assert "DONE the repository is public" in pipe.sent
+
+
+def test_unfinished_runs_stop_public_before_any_change(private_server, capsys) -> None:
+    private_server.runs = 2
+    assert confirmed("public") == 1
+    assert private_server.changes == []
+    assert "BLOCKED 2 runs are not finished" in capsys.readouterr().out
+
+
+def test_a_run_that_starts_meanwhile_keeps_the_repository_private(private_server, capsys) -> None:
+    private_server.after(TO_PUBLIC[1], 30, lambda: setattr(private_server, "runs", 1))
+    assert confirmed("public") == 2
+    assert private_server.changes == TO_PUBLIC[:-1]
+    error = capsys.readouterr().err
+    assert "1 runs are not finished, and a job for the repository's own runner waits" in error
+    assert "start them again with `private`" in error
+    private_server.runs = 0
+    assert confirmed("private") == 0
+    assert all(private_server.units.values())
+
+
+@pytest.mark.parametrize("state", ("running", "enabled"))
+def test_a_service_that_stays_on_keeps_the_repository_private(
+    private_server, monkeypatch, capsys, state
+) -> None:
+    def run(args, **options):
+        answer = private_server.run(args, **options)
+        if args[0] == "systemctl" and "disable" in args and args[-1] == CI_UNIT:
+            private_server.units[CI_UNIT] = state == "running"
+            private_server.enabled = {CI_UNIT}
+        return answer
+
+    private_server.starts_runner = False
+    monkeypatch.setattr(switch.subprocess, "run", run)
+    assert confirmed("public") == 2
+    assert private_server.private is True
+    assert f"still on after the stop: {CI_UNIT}" in capsys.readouterr().err
+
+
+def test_public_stops_a_service_that_is_enabled_but_not_running(private_server) -> None:
+    private_server.units[CI_UNIT] = False
+    private_server.enabled = {CI_UNIT}
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+def test_public_stops_the_service_of_a_workflow_that_is_off(private_server) -> None:
+    private_server.off.add("tests.yml")
+    private_server.descriptions[CI_UNIT] = "Runs the checks"
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+@pytest.mark.parametrize(
+    ("prepare", "reason"),
+    (
+        (lambda s: s.variables.pop("CI_RUNNER"), "CI_RUNNER not set: a service that it named"),
+        (lambda s: s.variables.update(CI_RUNNER="elsewhere"),
+         "elsewhere.service of CI_RUNNER is not installed on this server"),
+        (lambda s: s.variables.update(CI_RUNNER="--now"), "CI_RUNNER is '--now'"),
+        (lambda s: s.files.update({"odd.yml": workflow(ON_PULL_REQUEST, "[self-hosted, device]")}),
+         "odd.yml: the service of the runner labelled self-hosted,device is unknown"),
+        (lambda s: s.files.update({"odd.yml": workflow(ON_PULL_REQUEST, "${{ matrix.os }}")}),
+         "odd.yml: this command cannot tell where its jobs run"),
+        (lambda s: s.foreign.append("device"),
+         "runner device has none of the labels that the variables name"),
+    ),
+    ids=("no variable", "not installed", "no name", "label", "expression", "other runner"),
+)
+@pytest.mark.parametrize("answered", (False, True))
+def test_what_may_hide_another_service_is_asked_before_any_change(
+    private_server, capsys, prepare, reason, answered
+) -> None:
+    """Also when nothing is registered now: a runner is missing from the list between two jobs."""
+    private_server.starts_runner = False
+    prepare(private_server)
+    extra = ["--no-other-service"] if answered else []
+    status = switch.main(["public", "service", "--confirm", SLUG, *extra])
+    printed = capsys.readouterr()
+    assert f"{'NOTE' if answered else 'BLOCKED'} {reason}" in printed.out
+    if answered:
+        # The answer is not taken for a runner that is there.
+        assert (status, private_server.private) == ((2, True) if private_server.foreign
+                                                    else (0, False))
+    else:
+        assert status == 1
+        assert private_server.changes == []
+        assert "add --no-other-service" in printed.out
+
+
+def test_a_service_that_only_its_description_names_is_stopped(private_server) -> None:
+    private_server.files["tests.yml"] = workflow(ON_PULL_REQUEST, "[self-hosted, device]")
+    del private_server.variables["CI_RUNNER"]
+    assert switch.main(["public", "service", "--confirm", SLUG, "--no-other-service"]) == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+@pytest.mark.parametrize("seconds", (5, 30, 55))
+@pytest.mark.parametrize("stays", (False, True))
+def test_a_runner_between_two_jobs_is_seen_before_the_change(
+    private_server, capsys, seconds, stays
+) -> None:
+    """One reading of the list, or the first and the last, would find it empty."""
+    def one_job() -> None:
+        private_server.foreign.append("late")
+        if not stays:
+            private_server.later.append((private_server.now + 5, private_server.foreign.clear))
+
+    private_server.after(TO_PUBLIC[1], seconds, one_job)
+    assert confirmed("public") == 2
+    assert private_server.changes == TO_PUBLIC[:-1]
+    error = capsys.readouterr().err
+    assert "runners are registered: late" in error
+    assert "The repository is still private, and its services were stopped" in error
+    assert "PUBLIC" not in error
+
+
+def test_a_runner_that_leaves_the_list_slowly_does_not_stop_public(private_server) -> None:
+    runners = private_server._runners
+    gone = []
+    private_server.after(TO_PUBLIC[1], 20, lambda: gone.append(True))
+    private_server._runners = lambda: runners() or ([] if gone else [
+        {"name": "leaving", "status": "offline", "busy": False, "labels": [{"name": REVIEW_LABEL}]}
+    ])
+    assert confirmed("public") == 0
+    assert private_server.changes == TO_PUBLIC
+
+
+@pytest.mark.parametrize("seconds", (0, 30, 55))
+def test_a_runner_seen_after_the_change_is_reported_with_the_way_back(
+    private_server, capsys, seconds
+) -> None:
+    private_server.after("public", seconds, lambda: private_server.foreign.append("late"))
+    assert confirmed("public") == 2
+    assert private_server.changes == TO_PUBLIC
+    error = capsys.readouterr().err
+    assert "runners are registered: late" in error
+    assert "THE REPOSITORY IS PUBLIC" in error
+    assert WAY_BACK in error
+
+
+def test_a_runner_that_is_there_at_the_change_and_leaves_is_reported_too(
+    private_server, monkeypatch, capsys
+) -> None:
+    """It took a job of the public repository, or ended a short one."""
+    change = private_server._change
+
+    def with_a_short_job(text: str) -> None:
+        change(text)
+        if text == "public":
+            private_server.foreign.append("short")
+            private_server.later.append((private_server.now + 10, private_server.foreign.clear))
+
+    monkeypatch.setattr(private_server, "_change", with_a_short_job)
+    assert confirmed("public") == 2
+    assert "runners are registered: short" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("failing", ("-F private=false", "actions/runners"))
+def test_a_failure_from_the_change_on_says_that_it_may_be_public(
+    private_server, capsys, failing
+) -> None:
+    """GitHub can have made the change although its answer was lost."""
+    def fail() -> None:
+        private_server.fail = {failing: "HTTP 502"}
+
+    if failing == "actions/runners":
+        private_server.after("public", 0, fail)
+    else:
+        fail()
+    assert confirmed("public") == 2
+    error = capsys.readouterr().err
+    assert "HTTP 502" in error
+    assert WAY_BACK in error
+
+
+def test_a_public_repository_is_closed_to_runners_without_waiting_for_its_runs(
+    server, capsys
+) -> None:
+    """Its services were started, or it was opened by hand: nothing may delay the stop."""
+    server.variables["REVIEW_RUNNER"] = REVIEW_LABEL
+    server.units = dict.fromkeys(server.units, True)
+    server.runs = 3
+    assert confirmed("public") == 0
+    assert server.changes == TO_PUBLIC[:-1]
+    assert server.now >= switch.QUIET_SECONDS
+    assert "NOTE 3 runs are not finished" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("failing", (None, "^systemctl --user disable"))
+def test_a_public_repository_that_keeps_a_runner_shows_the_way_back(
+    server, capsys, failing
+) -> None:
+    server.units[CI_UNIT] = True
+    if failing:
+        server.fail = {failing: "HTTP 502"}
+    else:
+        server.foreign = ["device"]
+    assert confirmed("public") == 2
+    printed = capsys.readouterr()
+    assert "NOTE REVIEW_RUNNER not set" in printed.out
+    assert "THE REPOSITORY IS PUBLIC" in printed.err
+    assert WAY_BACK in printed.err
+
+
+def test_a_service_that_cannot_be_stopped_leaves_no_other_one_on(server, capsys) -> None:
+    server.units = dict.fromkeys(server.units, True)
+    server.fail = {f"^systemctl --user disable --now {re.escape(REVIEW_UNIT)}": "denied"}
+    assert confirmed("public") == 2
+    assert server.changes == [f"disable {CI_UNIT}"]
+    error = capsys.readouterr().err
+    assert f"denied; still on after the stop: {REVIEW_UNIT}. THE REPOSITORY IS PUBLIC" in error
+
+
+def test_the_quiet_time_is_longer_than_a_restart_of_the_service() -> None:
+    unit = (ROOT / ".github/runner/review-runner@.service").read_text("utf-8")
+    restart = re.search(r"^RestartSec=(\d+)$", unit, re.M)
+    assert restart and switch.QUIET_SECONDS >= 2 * int(restart[1])
+
+
 @pytest.mark.parametrize("on", (True, False))
 def test_check_asks_about_a_variable_that_no_workflow_uses(server, capsys, on) -> None:
     """Its workflow can be on another branch, or gone while its runner still waits for jobs."""
@@ -494,6 +790,7 @@ def test_the_services_of_this_repository_describe_themselves() -> None:
     ("action", "query"),
     (
         ("check", "show"), ("check", "list-unit-files"), ("check", "list-units"),
+        ("public", "show"), ("public", "list-unit-files"), ("public", "list-units"),
         # It asks only for the services that the variables name.
         ("private", "show"),
     ),
@@ -535,14 +832,17 @@ def test_an_old_or_differently_written_name_changes_nothing(server, capsys) -> N
     """GitHub answers to it, but the services and runners carry the real name."""
     server.full_name = "jhw7500/Service"
     assert confirmed("private") == 2
+    assert confirmed("public") == 2
     assert switch.main(["check", "service"]) == 2
     assert server.changes == []
     assert "'jhw7500/Service': use that name" in capsys.readouterr().err
 
 
-def test_a_login_without_the_right_to_administer_changes_nothing(server, capsys) -> None:
+@pytest.mark.parametrize("action", ("private", "public"))
+def test_a_login_without_the_right_to_administer_changes_nothing(server, capsys, action) -> None:
     server.admin = False
-    assert confirmed("private") == 2
+    server.units[CI_UNIT] = True
+    assert confirmed(action) == 2
     assert server.changes == []
     assert "GITHUB_TOKEN" in capsys.readouterr().err
 
@@ -552,6 +852,14 @@ def test_an_answer_that_cannot_be_read_changes_nothing(server) -> None:
         server.fail = {path: "HTTP 500"}
         assert confirmed("private") == 2, path
         assert server.changes == []
+
+
+def test_an_answer_that_cannot_be_read_stops_nothing_and_opens_nothing(private_server) -> None:
+    for path in ("actions/workflows", "actions/variables", "actions/runs", "actions/runners",
+                 "contents/"):
+        private_server.fail = {path: "HTTP 500"}
+        assert confirmed("public") == 2, path
+        assert private_server.changes == []
 
 
 def test_check_finds_nothing_to_do_in_both_finished_states(server, capsys) -> None:
