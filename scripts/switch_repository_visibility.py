@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Check where a repository's jobs run, or make it private or public in a safe order (issue #311).
+"""Check where a repository's jobs run, or make it private in a safe order (issue #311).
 
 Run it on the server that holds the runners, as the user who owns their services. ``check`` only
-reads. ``private`` and ``public`` print their plan, and change something only when ``--confirm``
-repeats the repository's full name. A step that is already done is left out, so a run that stopped
-is continued by the same command. Nothing here makes a repository public to undo a failure.
+reads. ``private`` prints its plan, and changes something only when ``--confirm`` repeats the
+repository's full name. A step that is already done is left out, so a run that stopped is continued
+by the same command. Nothing here makes a repository public, also not to undo a failure.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Iterable
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -35,12 +33,7 @@ REVIEW_VARIABLE = "REVIEW_RUNNER"
 REVIEWERS_TO_TURN_OFF = re.compile(r"(?:_self-)?(?:gemini|opencode)[a-z-]*\.ya?ml")
 UNFINISHED = ("queued", "in_progress", "waiting", "pending", "requested")
 POLL_SECONDS = 5
-# A service registers its next runner up to about 30 seconds after a job, so one reading of an
-# empty list proves nothing.
-QUIET_SECONDS = 60
 ONLINE_SECONDS = 120
-RECORD_SECONDS = 24 * 60 * 60
-ENDING_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _OWN_RUNNER = re.compile(
@@ -51,7 +44,6 @@ _HOSTED = re.compile(
     r"(?:ubuntu|windows|macos)-(?:latest|slim|\d+(?:\.\d+)?)(?:-(?:arm|intel|large|xlarge|vs\d+))*"
 )
 _CALL = re.compile(r"([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/(\.github/workflows/[^/@]+)@(.+)")
-_UNIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]*\.service")
 _UNIT_FACTS = ("Id", "Names", "Description", "LoadState", "ActiveState", "UnitFileState")
 
 Place = tuple[str, str]
@@ -367,57 +359,16 @@ def _described(name: str) -> dict[str, Unit]:
     return {name: unit for name, unit in units.items() if says.search(unit.description)}
 
 
-def _record(name: str) -> Path:
-    """Where an unfinished `public` keeps the service of each variable that it deletes."""
-    return Path.home() / ".local/state/switch-repository-visibility" / f"{name}.json"
-
-
-def _recorded(name: str) -> dict[str, str]:
-    path = _record(name)
-    try:
-        # A variable can get another value and lose it again. So an old record tells nothing.
-        if time.time() - path.stat().st_mtime > RECORD_SECONDS:
-            return {}
-        found = json.loads(path.read_text("utf-8"))
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as exc:
-        raise SwitchError(f"{path} cannot be read: {exc}") from exc
-    if not isinstance(found, dict) or not all(
-        isinstance(unit, str) and _UNIT.fullmatch(unit) for unit in found.values()
-    ):
-        raise SwitchError(f"{path} is damaged: see which services it names, then remove it")
-    return found
-
-
-def _write_record(name: str, services: dict[str, str]) -> None:
-    path = _record(name)
-    try:
-        if not services:
-            path.unlink(missing_ok=True)
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        new = path.with_suffix(".new")
-        new.write_text(json.dumps(services), "utf-8")
-        new.replace(path)
-    except OSError as exc:
-        raise SwitchError(f"{path} cannot be written: {exc}") from exc
-
-
 def _every_service(
     repository: Repository, workflows: list[Workflow], variables: dict[str, str]
 ) -> tuple[dict[str, str], dict[str, Unit], list[str]]:
-    """The service of each variable, all services to stop, and what can hide another service.
+    """The service of each variable, all services that are found, and what can hide another one.
 
-    Only the value of a variable, or the record of an earlier run that deleted it, tells its
-    service. Nothing is concluded from the other services that are found by their description.
+    Only the value of a variable tells its service. Nothing is concluded from the other services
+    that are found by their description.
     """
     services, problems = services_of(repository.name, workflows, variables)
     told = {
-        variable: unit for variable, unit in _recorded(repository.name).items()
-        if variable not in variables
-    }
-    told |= {
         service.variable: service.unit for service in services
         if service.variable in variables and service.variable not in problems
     }
@@ -433,7 +384,7 @@ def _every_service(
         f"{variable} names {unit}, which is on, but no workflow of the default branch uses it"
         for variable, unit in sorted(unused.items()) if others[unit].on and unit not in units
     ]
-    if empty := used - variables.keys() - told.keys():
+    if empty := used - variables.keys():
         unknown.append(
             f"{', '.join(sorted(empty))} not set: a service that it named before is unknown"
         )
@@ -564,15 +515,9 @@ def _plan(steps: list[str]) -> None:
         print("PLAN nothing is left to do")
 
 
-def _only_planned(slug: str, action: str) -> int:
-    print(f"Nothing was changed. To do the plan, add --confirm {slug} to `{action}`")
-    return 0
-
-
-def _set_private(repository: Repository, private: bool) -> None:
-    value = "true" if private else "false"
-    _gh("api", "-X", "PATCH", f"repos/{repository.slug}", "-F", f"private={value}", "--silent")
-    if repository.about()["private"] is not private:
+def _set_private(repository: Repository) -> None:
+    _gh("api", "-X", "PATCH", f"repos/{repository.slug}", "-F", "private=true", "--silent")
+    if not repository.about()["private"]:
         raise SwitchError(f"{repository.slug}: GitHub accepted the change but did not make it")
 
 
@@ -618,7 +563,8 @@ def make_private(repository: Repository, confirmed: bool) -> int:
     if _blocked(problems):
         return 1
     if not confirmed:
-        return _only_planned(repository.slug, "private")
+        print(f"Nothing was changed. To do the plan, add --confirm {repository.slug}")
+        return 0
 
     for service in missing:
         _gh("variable", "set", service.variable, "--repo", repository.slug, "--body", service.label)
@@ -630,13 +576,12 @@ def make_private(repository: Repository, confirmed: bool) -> int:
         # A run that started while the repository was public keeps asking for a GitHub-hosted one.
         if count := repository.unfinished_runs():
             raise SwitchError(_unfinished_message(count))
-        _set_private(repository, True)
+        _set_private(repository)
         print("DONE the repository is private")
     for service in stopped:
         _systemctl("enable", "--now", service.unit)
         print(f"DONE started {service.unit}")
     _wait_online(repository, services)
-    _write_record(repository.name, {})
     print("Open or update one pull request and see that each of its checks starts and ends")
     return 0
 
@@ -660,140 +605,11 @@ def _wait_online(repository: Repository, services: list[Service]) -> None:
         time.sleep(POLL_SECONDS)
 
 
-def _watch_empty(repository: Repository, settle: bool, noted: list[int]) -> None:
-    """Return only when no runner was registered for QUIET_SECONDS without a break."""
-    started = time.monotonic()
-    quiet_since = None
-    while True:
-        if noted:
-            raise SwitchError("the command was interrupted")
-        names = [runner.name for runner in repository.runners()]
-        now = time.monotonic()
-        if names:
-            # A runner that was just stopped may take a moment to leave the list. One that comes
-            # after an empty list has a service that this command did not stop.
-            if not settle or quiet_since is not None or now - started >= QUIET_SECONDS:
-                raise SwitchError(
-                    f"runners are registered: {', '.join(names)}. Stop the service that starts "
-                    "them, or remove them in the repository's settings"
-                )
-        elif quiet_since is None:
-            quiet_since = now
-        elif now - quiet_since >= QUIET_SECONDS:
-            return
-        time.sleep(POLL_SECONDS)
-
-
-@contextmanager
-def _signals_noted() -> Iterator[list[int]]:
-    """Note the signals that end a command. One that raised could cut off the change back."""
-    noted: list[int] = []
-    before = {number: signal.getsignal(number) for number in ENDING_SIGNALS}
-    try:
-        for number, handler in before.items():
-            if handler != signal.SIG_IGN:
-                signal.signal(number, lambda number, _: noted.append(number))
-        yield noted
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
-
-
-def _open_and_watch(repository: Repository, noted: list[int]) -> None:
-    """Make it public, and private again unless the whole watch after it finds no runner."""
-    try:
-        _set_private(repository, False)
-        print("DONE the repository is public")
-        _watch_empty(repository, settle=False, noted=noted)
-    except BaseException as exc:
-        # A closed terminal sends its signal twice, and to gh too. gh inherits only an ignored one.
-        for number in ENDING_SIGNALS:
-            signal.signal(number, signal.SIG_IGN)
-        reason = str(exc) or type(exc).__name__
-        try:
-            # Nothing is printed before this is done: the terminal can be gone.
-            _set_private(repository, True)
-        except BaseException as second:
-            raise SwitchError(
-                f"{repository.slug} MAY BE PUBLIC with a runner: make it private by hand. "
-                f"{reason}; then {str(second) or type(second).__name__}"
-            ) from exc
-        raise SwitchError(f"the repository is private again, because {reason}") from exc
-
-
-def make_public(repository: Repository, confirmed: bool, no_other_service: bool) -> int:
-    about = repository.about()
-    workflows, variables = repository.workflows(), repository.variables()
-    told, units, unknown = _every_service(repository, workflows, variables)
-    needed = {detail for item in workflows for kind, detail in item.places if kind == "variable"}
-    to_delete = sorted({REVIEW_VARIABLE, *needed} & variables.keys())
-    running = sorted(name for name, unit in units.items() if unit.on)
-    steps = [f"delete the variable {name}" for name in to_delete]
-    steps += [f"stop and disable {unit}" for unit in running]
-    steps.append(f"see that no runner is registered for {QUIET_SECONDS} seconds")
-    if about["private"]:
-        steps.append("make the repository public, and see the same again")
-        print("NOTE everyone can then read the code with its whole history, the issues, the pull "
-              "requests and the logs of past Actions runs")
-    _plan(steps)
-    if count := repository.unfinished_runs():
-        print(f"NOTE {_unfinished_message(count)}")
-    if about["private"] and not no_other_service and _blocked(unknown):
-        print("If no service outside the plan starts a runner for the repository on any server, "
-              "add --no-other-service. One on this server gets into the plan when its Description "
-              f"says `runner for {repository.name}`")
-        return 1
-    for text in unknown:
-        print(f"NOTE {text}")
-    if not confirmed:
-        return _only_planned(repository.slug, "public")
-
-    if to_delete:
-        _write_record(repository.name, told)
-    for name in to_delete:
-        _gh("variable", "delete", name, "--repo", repository.slug)
-        print(f"DONE deleted {name}, which was {variables[name]}")
-    # Without the variables new jobs go to GitHub. The ones that wait for the own runner never end
-    # without it, so the services are stopped only after them.
-    if count := repository.unfinished_runs():
-        raise SwitchError(_unfinished_message(count))
-    for unit in running:
-        _systemctl("disable", "--now", unit)
-        print(f"DONE stopped {unit}")
-    # A service that is enabled for every user of the server stays enabled, for example.
-    if left := [name for name, unit in _units(running).items() if unit.on]:
-        raise SwitchError(f"still running or enabled after the stop: {', '.join(left)}")
-    try:
-        _watch_empty(repository, settle=True, noted=[])
-    except SwitchError as exc:
-        if about["private"]:
-            raise
-        raise SwitchError(
-            f"{repository.slug} IS PUBLIC now, and {exc}. To make it private at once: "
-            f"gh api -X PATCH repos/{repository.slug} -F private=true"
-        ) from exc
-    if about["private"]:
-        with _signals_noted() as noted:
-            _open_and_watch(repository, noted)
-    _write_record(repository.name, {})
-    off = [workflow.file for workflow in workflows if not workflow.active]
-    for file in off:
-        print(f"NOTE {file} stays off. To use it: "
-              f"gh workflow enable {file} --repo {repository.slug}")
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("action", choices=("check", "private", "public"))
+    parser.add_argument("action", choices=("check", "private"))
     parser.add_argument("repository", help=f"name of a repository of {OWNER}")
-    parser.add_argument(
-        "--confirm", metavar=f"{OWNER}/NAME", help="do the plan of `private` or `public`"
-    )
-    parser.add_argument(
-        "--no-other-service", action="store_true",
-        help="with `public`: no service outside the plan starts a runner for the repository",
-    )
+    parser.add_argument("--confirm", metavar=f"{OWNER}/NAME", help="do the plan of `private`")
     args = parser.parse_args(argv)
     if not _NAME.fullmatch(args.repository):
         parser.error("give the repository's name without its owner")
@@ -802,8 +618,6 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("check changes nothing: leave out --confirm")
     if args.confirm not in (None, repository.slug):
         parser.error(f"--confirm must be exactly {repository.slug}")
-    if args.no_other_service and args.action != "public":
-        parser.error("--no-other-service belongs to public")
     try:
         if args.action == "check":
             return check(repository)
@@ -812,10 +626,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"this login cannot administer {repository.slug}. A GITHUB_TOKEN or GH_TOKEN in "
                 "the environment takes the place of the login that gh keeps"
             )
-        confirmed = args.confirm is not None
-        if args.action == "private":
-            return make_private(repository, confirmed)
-        return make_public(repository, confirmed, args.no_other_service)
+        return make_private(repository, args.confirm is not None)
     except SwitchError as exc:
         print(f"STOPPED {exc}", file=sys.stderr)
         return 2

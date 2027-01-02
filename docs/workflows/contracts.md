@@ -191,46 +191,33 @@ hours. The audit job never fails its run, so a run whose audit did not start als
 After a restart of its server the runner stays offline while `gh` cannot read its login, as with
 a locked keyring. The service's log says so, and the head of `run-once.sh` has the remedy.
 
-### Making a repository private or public again
+### Making a repository private
 
-A repository that only changes its visibility leaves its checks waiting for a runner that is off,
-and one that becomes public while a runner is still registered lets a pull request from outside
-name that runner. This command does the steps in the safe order. Run it on the server that holds
-the runners, as the user who owns their services, with a `gh` login that administers the
-repository:
+A repository that only changes its visibility leaves its checks waiting for a runner that is off.
+This command does the steps in the safe order. Run it on the server that holds the runners, as the
+user who owns their services, with a `gh` login that administers the repository:
 
 ```sh
 python3 scripts/switch_repository_visibility.py check NAME
 python3 scripts/switch_repository_visibility.py private NAME
-python3 scripts/switch_repository_visibility.py public NAME
 ```
 
 `check` only reads. It shows where each job runs while the repository is private and what is
-missing for its present visibility, as `TODO` lines. `private` and `public` print their plan and
-change nothing until `--confirm OWNER/NAME` is added. Everyone can read the code, its history, the
-issues and the logs of past runs of a public repository, so an agent adds `--confirm` to `public`
-only after the user named that repository for it.
+missing for its present visibility, as `TODO` lines. `private` prints its plan and changes nothing
+until `--confirm OWNER/NAME` is added. The stars and watchers of the repository are lost then, so
+an agent adds `--confirm` only after the user named that repository for it.
 
-- `private` sets `REVIEW_RUNNER`, turns off the Gemini and OpenCode callers that start by
-  themselves, makes the repository private, and starts the services until their runners are online.
-  It stops before the change while a run is unfinished or a pull request from another repository is
-  open.
-- `public` deletes the variables, stops the services, and makes the repository public after no
-  runner was registered for a minute. It watches for another minute and makes the repository
-  private again when a runner appears, or when it is interrupted. That takes a few seconds, and a
-  second signal does not stop it. The callers that are off stay off, and it prints how to turn
-  them on.
-
-`private` can wait two minutes for the runners, and `public` takes longer than that, so give both a
-time limit of ten minutes. A `public` that was killed (`SIGKILL`) cannot undo anything: repeat it,
-and it watches the public repository again. When it then finds a runner, it says that the
-repository is public and how to make it private at once.
+With `--confirm`, `private` sets `REVIEW_RUNNER`, turns off the Gemini and OpenCode callers that
+start by themselves, makes the repository private, and starts the services until their runners are
+online. It stops before the change while a run is unfinished or a pull request from another
+repository is open. It can wait two minutes for the runners, so give it a time limit of ten
+minutes.
 
 A step that is already done is left out, so the same command continues a run that stopped. The
 exit codes are:
 
-- 0: nothing is left to do, or `private` or `public` only printed its plan. That plan can still
-  hold steps, so use `check` to see whether a switch is complete.
+- 0: nothing is left to do, or `private` only printed its plan. That plan can still hold steps, so
+  use `check` to see whether the switch is complete.
 - 1: a `TODO` or a `BLOCKED` line. A blocked command changed nothing.
 - 2: a fact could not be read, or a step failed. This includes a `systemctl --user` that does not
   answer, as in a shell without `XDG_RUNTIME_DIR`.
@@ -239,26 +226,16 @@ A repository with a runner of its own selects it with another variable in the sa
 as `CI_RUNNER`. Give that runner's label and its user service the same name: the value `NAME-ci`
 stands for `NAME-ci.service`. Install the service and set the variable before the switch.
 
-`public` stops before any change when it cannot tell every service: a variable is not set, its
-service is not on this server, a job asks for a runner by its label, a workflow does not say
-where its jobs run, as one that is not on the default branch, or a variable that no workflow
-uses names a service that is on.
-
-Look for the service it asks about. It gets into the plan when its `Description=` says
-`runner for NAME` with the repository's name, as in `review-runner@.service`. When no service is
-left outside the plan, add `--no-other-service`. A service that neither a variable nor its
-`Description=` names, such as a second one for the same label, stays unknown to the command. Only
-the list of registered runners can show that one, so give every service such a `Description=`.
-
-Before `public` deletes a variable, it writes the service of that variable to
-`~/.local/state/switch-repository-visibility/NAME.json`, so that the same command can go on after
-a stop. The file counts for one day and is removed when the switch is complete. Without it, as on
-another server, a variable that is already deleted is asked about like any other that is not set.
-Remove the file yourself when you gave such a variable another value and deleted it again.
-
 Jobs on GitHub-hosted runners are not moved: a `NOTE` names them, because they use the account's
 minutes while the repository is private. The command reads the workflows of the default branch
 only.
+
+The command does not make a repository public. A pull request from outside can name a runner that
+is still registered there, so first turn off every runner of the repository as above, and see that
+its list of runners stays empty for a minute: between two jobs a runner is missing from it for a
+moment. In a repository that is already public, `check` names each registered runner, and each
+service on this server that is on and that a variable or its `Description=` (`runner for NAME`, as
+in `review-runner@.service`) names. A `NOTE` says which variable or job may have another one.
 
 ## OpenCode original-attempt finalization recovery (v1.76)
 
