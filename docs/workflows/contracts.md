@@ -217,8 +217,9 @@ only after the user named that repository for it.
   open.
 - `public` deletes the variables, stops the services, and makes the repository public after no
   runner was registered for a minute. It watches for another minute and makes the repository
-  private again when a runner appears, or when it is interrupted. The callers that are off stay
-  off, and it prints how to turn them on.
+  private again when a runner appears, or when it is interrupted. That takes a few seconds, and a
+  second signal does not stop it. The callers that are off stay off, and it prints how to turn
+  them on.
 
 `private` can wait two minutes for the runners, and `public` takes longer than that, so give both a
 time limit of ten minutes. A `public` that was killed (`SIGKILL`) cannot undo anything: repeat it,
@@ -236,15 +237,24 @@ exit codes are:
 
 A repository with a runner of its own selects it with another variable in the same condition, such
 as `CI_RUNNER`. Give that runner's label and its user service the same name: the value `NAME-ci`
-stands for `NAME-ci.service`. Write `runner for NAME` with the repository's name in the
-`Description=` of the service, as `review-runner@.service` does. `public` finds the service by it
-when the variable is gone, its workflow is off and the runner is between two jobs. Install the
-service and set the variable before the switch.
+stands for `NAME-ci.service`. Install the service and set the variable before the switch.
 
-`public` stops before any change when it cannot tell every service: a variable is not set, a
-service is not on this server or does not name the repository, or a workflow does not say where
-its jobs run, as one that is not on the default branch. Look for the service it asks about. Only
-when there is none, add `--no-other-service`.
+`public` stops before any change when it cannot tell every service: a variable is not set, its
+service is not on this server, a job asks for a runner by its label, a workflow does not say
+where its jobs run, as one that is not on the default branch, or a variable that no workflow
+uses names a service that is on.
+
+Look for the service it asks about. It gets into the plan when its `Description=` says
+`runner for NAME` with the repository's name, as in `review-runner@.service`. When no service is
+left outside the plan, add `--no-other-service`. A service that neither a variable nor its
+`Description=` names, such as a second one for the same label, stays unknown to the command. Only
+the list of registered runners can show that one, so give every service such a `Description=`.
+
+Before `public` deletes a variable, it writes the service of that variable to
+`~/.local/state/switch-repository-visibility/NAME.json`, so that the same command can go on after
+a stop. The file counts for one day and is removed when the switch is complete. Without it, as on
+another server, a variable that is already deleted is asked about like any other that is not set.
+Remove the file yourself when you gave such a variable another value and deleted it again.
 
 Jobs on GitHub-hosted runners are not moved: a `NOTE` names them, because they use the account's
 minutes while the repository is private. The command reads the workflows of the default branch
