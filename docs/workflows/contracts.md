@@ -212,14 +212,14 @@ start by themselves, makes the repository private, and starts the services until
 online. It stops before the change while a run is unfinished or a pull request from another
 repository is open.
 
-Both commands wait up to two minutes for a runner that is not online, because between two jobs it
-is missing for a moment. Give them a time limit of ten minutes.
+`check` and `private` wait up to two minutes for a runner that is not online, because between two
+jobs it is missing for a moment. Give every command here a time limit of ten minutes.
 
 A step that is already done is left out, so the same command continues a run that stopped. The
 exit codes are:
 
-- 0: nothing is left to do, or `private` only printed its plan. That plan can still hold steps, so
-  use `check` to see whether the switch is complete.
+- 0: nothing is left to do, or `private` or `public` only printed its plan. That plan can still
+  hold steps, so use `check` to see whether the switch is complete.
 - 1: a `TODO` or a `BLOCKED` line. A blocked command changed nothing.
 - 2: a fact could not be read, or a step failed. This includes a `systemctl --user` that does not
   answer, as in a shell without `XDG_RUNTIME_DIR`.
@@ -232,12 +232,52 @@ Jobs on GitHub-hosted runners are not moved: a `NOTE` names them, because they u
 minutes while the repository is private. The command reads the workflows of the default branch
 only.
 
-The command does not make a repository public. A pull request from outside can name a runner that
-is still registered there, so first turn off every runner of the repository as above, and see that
-its list of runners stays empty for a minute: between two jobs a runner is missing from it for a
-moment. In a repository that is already public, `check` names each registered runner, and each
-service on this server that is on and that a variable or its `Description=` (`runner for NAME`, as
-in `review-runner@.service`) names. A `NOTE` says which variable or job may have another one.
+### Making a repository public again
+
+In a public repository a pull request from outside can name a runner that is still registered, and
+its code then runs on the server. So this command turns the runners off first:
+
+```sh
+python3 scripts/switch_repository_visibility.py public NAME
+```
+
+It prints its plan and changes nothing until `--confirm OWNER/NAME` is added. Everyone can then
+read the code with its whole history, the issues, the pull requests and the logs of past runs, so
+an agent adds `--confirm` only after the user named that repository for it.
+
+With `--confirm`, `public` stops and disables the services, sees that no runner is registered for a
+minute, makes the repository public, and watches the list of runners for another minute. One
+reading of the list would not do: between two jobs a runner is missing from it for a moment. An
+unfinished run stops it before the change. The variables stay, because the condition above ignores
+them in a public repository and a later `private` uses them again. Callers that are off stay off,
+and it prints how to turn them on.
+
+`public` does not make the repository private again by itself. When a runner appears after the
+change, or a step fails there, it ends with 2 and prints the command that does so at once. After an
+interruption repeat it: in a repository that is already public it stops the services and watches
+the list, also while runs are unfinished. When it stopped before the change, the repository is
+private and some of its services may be off: repeat it, or go back with `private`. That starts the
+services that the variables name. For any other service that is off, `private` and `check` print the
+command that starts it.
+
+In a private repository `public` stops before any change when a service that it does not know may
+start a runner. In one that is already public it prints a `NOTE` for the first three and goes on,
+and a runner that stays registered makes it end with 2:
+
+- a variable is not set, or its service is not on this server;
+- a job asks for a runner by its label, or a workflow does not say where its jobs run;
+- a variable that no workflow uses names a service that is on;
+- a registered runner has none of the labels that the variables name.
+
+Look for the service it asks about. It gets into the plan when its `Description=` says
+`runner for NAME` with the repository's name, as in `review-runner@.service`. When no service is
+left outside the plan, add `--no-other-service`. A service that neither a variable nor its
+`Description=` names stays unknown to the command, and only the list of registered runners can show
+it. So give every service such a `Description=`.
+
+In a public repository `check` names each registered runner, and each service on this server that
+is on and that a variable or its `Description=` names. A `NOTE` says which variable or job may have
+another one.
 
 ## OpenCode original-attempt finalization recovery (v1.76)
 
